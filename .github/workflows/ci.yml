@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  harness-and-secrets:
+    name: Harness & Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify required harness docs and hooks
+        run: |
+          set -euo pipefail
+          for f in AGENTS.md ARCHITECTURE.md DECISIONS.md .agents/hooks.json .agents/hooks/guardrails.py; do
+            test -f "$f"
+          done
+          python3 -m json.tool .agents/hooks.json > /dev/null
+          python3 .agents/hooks/guardrails.py --self-test
+
+      - name: Run Gitleaks secret scan
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --verbose --redact
+
+  node-quality-gates:
+    name: Node / TypeScript Quality Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for package.json
+        id: check
+        run: |
+          if [ -f package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Harness-only mode: Node/TS gates will auto-activate once package.json is added."
+          fi
+
+      - name: Set up Node.js
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.check.outputs.exists == 'true'
+        run: npm ci
+
+      - name: Typecheck
+        if: steps.check.outputs.exists == 'true'
+        run: npm run typecheck --if-present
+
+      - name: Lint
+        if: steps.check.outputs.exists == 'true'
+        run: npm run lint --if-present
+
+      - name: Run tests & check test-count baseline
+        if: steps.check.outputs.exists == 'true'
+        env:
+          SKIP_TEST_COUNT_CHECK: ${{ contains(github.event.pull_request.labels.*.name, 'skip-test-count-check') }}
+        run: |
+          set -euo pipefail
+          HAS_TEST=$(node -e "const p=require('./package.json'); console.log(Boolean(p.scripts && p.scripts.test))")
+          if [ "$HAS_TEST" = "true" ]; then
+            npm test -- --reporter=json --outputFile=.ci/test-report.json
+            if [ -f .ci/test-report.json ] && [ -f .ci/check-test-count.mjs ]; then
+              node .ci/check-test-count.mjs --report .ci/test-report.json
+            fi
+          fi
+
+      - name: Dependency audit (high/critical)
+        if: steps.check.outputs.exists == 'true'
+        run: npm audit --audit-level=high
+
+  docker-build-check:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for Dockerfile
+        id: check
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Harness-only mode: Docker build check will auto-activate once Dockerfile is added."
+          fi
+
+      - name: Build Docker image
+        if: steps.check.outputs.exists == 'true'
+        run: docker build -t rambit:ci .

@@ -1,0 +1,75 @@
+name: Weekly Garbage Collection
+
+on:
+  schedule:
+    # 23:00 UTC Sunday == Monday 09:00 AEST / 10:00 AEDT (Australia/Sydney)
+    - cron: "0 23 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  scan-and-report:
+    name: Scan TODOs & Doc Drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for stale TODOs and doc drift
+        id: scan
+        run: |
+          set -euo pipefail
+          TODO_MATCHES=$(git grep -n -E '\b(TODO|FIXME|HACK)\b' -- ':!.git' ':!node_modules' ':!.agents' ':!templates' ':!.github/workflows/garbage-collection.yml' || true)
+
+          DRIFT_NOTES=""
+          if git ls-files --error-unmatch src/ >/dev/null 2>&1; then
+            SRC_TS=$(git log -1 --format=%ct -- src/)
+            ARCH_TS=$(git log -1 --format=%ct -- ARCHITECTURE.md)
+            README_TS=$(git log -1 --format=%ct -- README.md)
+            if [ -n "$SRC_TS" ] && [ -n "$ARCH_TS" ] && [ "$SRC_TS" -gt "$ARCH_TS" ]; then
+              DRIFT_NOTES="${DRIFT_NOTES}- \`ARCHITECTURE.md\` has not been updated since \`src/\` was last modified.\n"
+            fi
+            if [ -n "$SRC_TS" ] && [ -n "$README_TS" ] && [ "$SRC_TS" -gt "$README_TS" ]; then
+              DRIFT_NOTES="${DRIFT_NOTES}- \`README.md\` has not been updated since \`src/\` was last modified.\n"
+            fi
+          fi
+
+          if [ -z "$TODO_MATCHES" ] && [ -z "$DRIFT_NOTES" ]; then
+            echo "has_findings=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "has_findings=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Weekly Garbage Collection Report"
+            echo ""
+            if [ -n "$DRIFT_NOTES" ]; then
+              echo "### Potential Documentation Drift"
+              printf "%b\n" "$DRIFT_NOTES"
+            fi
+            if [ -n "$TODO_MATCHES" ]; then
+              echo "### Unresolved TODO / FIXME / HACK Comments"
+              echo '```text'
+              echo "$TODO_MATCHES" | head -n 100
+              echo '```'
+            fi
+          } > /tmp/gc-report.md
+
+      - name: Create or update Garbage Collection issue
+        if: steps.scan.outputs.has_findings == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh label create "garbage-collection" --color "d4c5f9" --description "Automated weekly maintenance & doc convergence" --force || true
+          EXISTING=$(gh issue list --label "garbage-collection" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --body-file /tmp/gc-report.md
+          else
+            gh issue create --title "Weekly Garbage Collection Report" --label "garbage-collection" --body-file /tmp/gc-report.md
+          fi

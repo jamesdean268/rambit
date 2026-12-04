@@ -1,0 +1,24 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & OS junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Test / CI runtime artifacts
+.ci/test-report.json
+
+# Agent session learning log (local institutional memory, never committed)
+AGENTS.local.md
