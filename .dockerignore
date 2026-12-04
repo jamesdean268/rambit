@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+.git
+.env
+.env.*
+!.env.example
+.ci/test-report.json
+AGENTS.local.md
+*.log
+npm-debug.log*
