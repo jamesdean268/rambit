@@ -1,0 +1,219 @@
+{
+  "config": {
+    "horizonHours": 8760,
+    "iterations": 200,
+    "seed": 20261204,
+    "stages": [
+      {
+        "id": "stage-comp",
+        "name": "Feed Compression",
+        "redundancy": "series",
+        "requiredUnits": 2,
+        "degradedCredit": false,
+        "units": [
+          {
+            "id": "u-comp-1",
+            "name": "Compressor 1",
+            "mttfHours": 800,
+            "mttrHours": 12
+          },
+          {
+            "id": "u-comp-2",
+            "name": "Compressor 2",
+            "mttfHours": 1200,
+            "mttrHours": 18
+          }
+        ]
+      },
+      {
+        "id": "stage-sep",
+        "name": "Gas Separation",
+        "redundancy": "parallel",
+        "requiredUnits": 1,
+        "degradedCredit": false,
+        "units": [
+          {
+            "id": "u-sep-1",
+            "name": "Separator 1",
+            "mttfHours": 600,
+            "mttrHours": 24
+          },
+          {
+            "id": "u-sep-2",
+            "name": "Separator 2",
+            "mttfHours": 900,
+            "mttrHours": 36
+          }
+        ]
+      },
+      {
+        "id": "stage-pump",
+        "name": "Export Pumping",
+        "redundancy": "k-out-of-n",
+        "requiredUnits": 2,
+        "degradedCredit": true,
+        "units": [
+          {
+            "id": "u-pump-1",
+            "name": "Pump 1",
+            "mttfHours": 400,
+            "mttrHours": 16
+          },
+          {
+            "id": "u-pump-2",
+            "name": "Pump 2",
+            "mttfHours": 500,
+            "mttrHours": 20
+          },
+          {
+            "id": "u-pump-3",
+            "name": "Pump 3",
+            "mttfHours": 600,
+            "mttrHours": 24
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "seed": 20261204,
+    "horizonHours": 8760,
+    "iterations": 200,
+    "analyticalSystemAvailability": 0.9650348499950128,
+    "summary": {
+      "meanOperationalAvailability": 0.9638429656165773,
+      "meanProductionAvailability": 0.9657993510675302,
+      "p10Availability": 0.9521516407103229,
+      "p50Availability": 0.9641937594190381,
+      "p90Availability": 0.9749871028322582,
+      "stdDevAvailability": 0.009563645724146795,
+      "meanDowntimeHours": 316.73562119878136,
+      "meanFailureCount": 22.725,
+      "meanLostProductionHours": 299.5976846484352
+    },
+    "unitMetrics": [
+      {
+        "stageId": "stage-comp",
+        "stageName": "Feed Compression",
+        "unitId": "u-comp-1",
+        "unitName": "Compressor 1",
+        "meanAvailability": 0.9844578643563261,
+        "meanDowntimeHours": 136.14910823858318,
+        "meanFailureCount": 11.365,
+        "criticalityIndex": 0.4298509517915474
+      },
+      {
+        "stageId": "stage-comp",
+        "stageName": "Feed Compression",
+        "unitId": "u-comp-2",
+        "unitName": "Compressor 2",
+        "meanAvailability": 0.9846880894990171,
+        "meanDowntimeHours": 134.13233598860978,
+        "meanFailureCount": 7.175,
+        "criticalityIndex": 0.4234835838196713
+      },
+      {
+        "stageId": "stage-sep",
+        "stageName": "Gas Separation",
+        "unitId": "u-sep-1",
+        "unitName": "Separator 1",
+        "meanAvailability": 0.9615815325338593,
+        "meanDowntimeHours": 336.54577500339286,
+        "meanFailureCount": 14.07,
+        "criticalityIndex": 0.07527530917908731
+      },
+      {
+        "stageId": "stage-sep",
+        "stageName": "Gas Separation",
+        "unitId": "u-sep-2",
+        "unitName": "Separator 2",
+        "meanAvailability": 0.962390579381227,
+        "meanDowntimeHours": 329.45852462045224,
+        "meanFailureCount": 9.385,
+        "criticalityIndex": 0.08245918479228233
+      },
+      {
+        "stageId": "stage-pump",
+        "stageName": "Export Pumping",
+        "unitId": "u-pump-1",
+        "unitName": "Pump 1",
+        "meanAvailability": 0.9602898882590986,
+        "meanDowntimeHours": 347.86057885029675,
+        "meanFailureCount": 21.115,
+        "criticalityIndex": 0.11574610179608821
+      },
+      {
+        "stageId": "stage-pump",
+        "stageName": "Export Pumping",
+        "unitId": "u-pump-2",
+        "unitName": "Pump 2",
+        "meanAvailability": 0.9617142931943837,
+        "meanDowntimeHours": 335.3827916171986,
+        "meanFailureCount": 16.865,
+        "criticalityIndex": 0.10680287800125218
+      },
+      {
+        "stageId": "stage-pump",
+        "stageName": "Export Pumping",
+        "unitId": "u-pump-3",
+        "unitName": "Pump 3",
+        "meanAvailability": 0.9614103843257844,
+        "meanDowntimeHours": 338.0450333061285,
+        "meanFailureCount": 13.86,
+        "criticalityIndex": 0.1086978117958092
+      }
+    ],
+    "histogram": [
+      {
+        "rangeStart": 0.9340822292063807,
+        "rangeEnd": 0.9393984259926822,
+        "count": 1
+      },
+      {
+        "rangeStart": 0.9393984259926822,
+        "rangeEnd": 0.9447146227789837,
+        "count": 5
+      },
+      {
+        "rangeStart": 0.9447146227789837,
+        "rangeEnd": 0.9500308195652851,
+        "count": 10
+      },
+      {
+        "rangeStart": 0.9500308195652851,
+        "rangeEnd": 0.9553470163515866,
+        "count": 20
+      },
+      {
+        "rangeStart": 0.9553470163515866,
+        "rangeEnd": 0.960663213137888,
+        "count": 43
+      },
+      {
+        "rangeStart": 0.960663213137888,
+        "rangeEnd": 0.9659794099241895,
+        "count": 35
+      },
+      {
+        "rangeStart": 0.9659794099241895,
+        "rangeEnd": 0.971295606710491,
+        "count": 47
+      },
+      {
+        "rangeStart": 0.971295606710491,
+        "rangeEnd": 0.9766118034967924,
+        "count": 23
+      },
+      {
+        "rangeStart": 0.9766118034967924,
+        "rangeEnd": 0.9819280002830939,
+        "count": 8
+      },
+      {
+        "rangeStart": 0.9819280002830939,
+        "rangeEnd": 0.9872441970693954,
+        "count": 8
+      }
+    ]
+  }
+}
