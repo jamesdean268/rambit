@@ -23,6 +23,8 @@ Do not use `&&` or `||` in PowerShell 5.1 commands; use `;` and check `$LASTEXIT
 
 - **Filtered local verification**: `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`
 - **Local Docker build, deploy & healthcheck**: `powershell -ExecutionPolicy Bypass -File scripts/deploy-local.ps1`
+- **Build**: `npm run build`
+- **Start**: `npm start`
 - **Typecheck**: `npm run typecheck`
 - **Lint**: `npm run lint`
 - **Tests**: `npm test`
@@ -35,13 +37,13 @@ Do not use `&&` or `||` in PowerShell 5.1 commands; use `;` and check `$LASTEXIT
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Target TypeScript/Node layered layout, import boundaries, testing pyramid, and Docker runtime contract.
 - [DECISIONS.md](DECISIONS.md) — Architecture Decision Records (ADRs).
-- `templates/` — Starter `Dockerfile.template`, `docker-compose.template.yml`, and `eslint.config.template.mjs` (adopt on the first app milestone).
+- `templates/` — Reference templates (`Dockerfile.template`, `docker-compose.template.yml`, `eslint.config.template.mjs`); root `Dockerfile`, `docker-compose.yml`, and `eslint.config.mjs` are active.
 - `.agents/skills/` — Role-based persona skills.
 - `.agents/agents/` — Scoped custom subagents (`adversarial-reviewer`, `release-deployer`).
 - `.agents/hooks.json` & `.agents/hooks/guardrails.py` — Deterministic pre-tool safety and test-count guardrails.
 - `.ci/` — Test-count baseline & ratchet checker.
 
-**Strict Layer Rule**: `src/domain/` must never import from `src/infrastructure/` or `src/web/`. Enforce via ESLint `no-restricted-imports`.
+**Strict Layer Rule**: `src/domain/` must never import from `src/application/`, `src/infrastructure/`, `src/web/`, or `node:*`; `src/application/` must never import from `src/infrastructure/` or `src/web/`. Enforced via ESLint `no-restricted-imports`.
 
 ## Phase Personas & Skills
 
