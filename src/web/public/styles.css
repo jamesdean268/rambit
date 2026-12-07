@@ -863,6 +863,25 @@ select {
   border-radius: var(--radius-sm);
 }
 
+.field-error-hint {
+  margin: 0;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--crit-high-border);
+  background: var(--crit-high-bg);
+  color: var(--crit-high-text);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.field-error-hint[hidden] {
+  display: none;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--crit-high-border);
+}
+
 /* Equipment Picker Dialog */
 .picker-dialog {
   width: min(680px, 94vw);

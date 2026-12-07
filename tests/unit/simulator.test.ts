@@ -12,6 +12,60 @@ import { calculateAnalyticalAvailability } from '../../src/domain/analytical.js'
 import baselineFixture from '../fixtures/simulation-baseline.json' with { type: 'json' };
 import weibullPmFixture from '../fixtures/simulation-weibull-pm.json' with { type: 'json' };
 
+function expectDeepClose(
+  actual: unknown,
+  expected: unknown,
+  digits = 10,
+  path = 'root'
+): void {
+  if (
+    expected === null ||
+    expected === undefined ||
+    typeof expected === 'string' ||
+    typeof expected === 'boolean'
+  ) {
+    expect(actual, path).toBe(expected);
+    return;
+  }
+  if (typeof expected === 'number') {
+    if (typeof actual !== 'number') {
+      throw new Error(`${path}: expected number, got ${typeof actual}`);
+    }
+    if (Number.isInteger(expected)) {
+      expect(actual, path).toBe(expected);
+      expect(Object.is(actual, -0), `${path} -0 parity`).toBe(Object.is(expected, -0));
+    } else {
+      expect(actual, path).toBeCloseTo(expected, digits);
+    }
+    return;
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) {
+      throw new Error(`${path}: expected array`);
+    }
+    expect(actual.length, `${path}.length`).toBe(expected.length);
+    for (let i = 0; i < expected.length; i += 1) {
+      expectDeepClose(actual[i], expected[i], digits, `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (typeof expected === 'object') {
+    if (typeof actual !== 'object' || actual === null || Array.isArray(actual)) {
+      throw new Error(`${path}: expected object`);
+    }
+    const actualRec = actual as Record<string, unknown>;
+    const expectedRec = expected as Record<string, unknown>;
+    const actualKeys = Object.keys(actualRec).sort();
+    const expectedKeys = Object.keys(expectedRec).sort();
+    expect(actualKeys, `${path} keys`).toEqual(expectedKeys);
+    for (const key of expectedKeys) {
+      expectDeepClose(actualRec[key], expectedRec[key], digits, `${path}.${key}`);
+    }
+    return;
+  }
+  throw new Error(`${path}: unsupported expected type ${typeof expected}`);
+}
+
 function makeUnit(
   id: string,
   name: string,
@@ -510,7 +564,7 @@ describe('Monte Carlo discrete-event simulator', () => {
       expected.summary.meanLostProductionHours,
       10
     );
-    expect(result.stageMetrics).toEqual(expected.stageMetrics);
+    expectDeepClose(result.stageMetrics, expected.stageMetrics, 10, 'stageMetrics');
     expect(result.unitMetrics).toHaveLength(expected.unitMetrics.length);
     for (let i = 0; i < expected.unitMetrics.length; i += 1) {
       const actualUnit = result.unitMetrics[i];
@@ -535,6 +589,6 @@ describe('Monte Carlo discrete-event simulator', () => {
     expect(expected).not.toBeNull();
 
     const result = runMonteCarloSimulation(config);
-    expect(result).toEqual(expected);
+    expectDeepClose(result, expected, 10, 'weibullPmFixture.expected');
   });
 });

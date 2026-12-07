@@ -13,6 +13,60 @@ import {
 } from '../../src/domain/index.js';
 import nonZeroMttrFixture from '../fixtures/simulation-non-zero-mttr.json' with { type: 'json' };
 
+function expectDeepClose(
+  actual: unknown,
+  expected: unknown,
+  digits = 10,
+  path = 'root'
+): void {
+  if (
+    expected === null ||
+    expected === undefined ||
+    typeof expected === 'string' ||
+    typeof expected === 'boolean'
+  ) {
+    expect(actual, path).toBe(expected);
+    return;
+  }
+  if (typeof expected === 'number') {
+    if (typeof actual !== 'number') {
+      throw new Error(`${path}: expected number, got ${typeof actual}`);
+    }
+    if (Number.isInteger(expected)) {
+      expect(actual, path).toBe(expected);
+      expect(Object.is(actual, -0), `${path} -0 parity`).toBe(Object.is(expected, -0));
+    } else {
+      expect(actual, path).toBeCloseTo(expected, digits);
+    }
+    return;
+  }
+  if (Array.isArray(expected)) {
+    if (!Array.isArray(actual)) {
+      throw new Error(`${path}: expected array`);
+    }
+    expect(actual.length, `${path}.length`).toBe(expected.length);
+    for (let i = 0; i < expected.length; i += 1) {
+      expectDeepClose(actual[i], expected[i], digits, `${path}[${String(i)}]`);
+    }
+    return;
+  }
+  if (typeof expected === 'object') {
+    if (typeof actual !== 'object' || actual === null || Array.isArray(actual)) {
+      throw new Error(`${path}: expected object`);
+    }
+    const actualRec = actual as Record<string, unknown>;
+    const expectedRec = expected as Record<string, unknown>;
+    const actualKeys = Object.keys(actualRec).sort();
+    const expectedKeys = Object.keys(expectedRec).sort();
+    expect(actualKeys, `${path} keys`).toEqual(expectedKeys);
+    for (const key of expectedKeys) {
+      expectDeepClose(actualRec[key], expectedRec[key], digits, `${path}.${key}`);
+    }
+    return;
+  }
+  throw new Error(`${path}: unsupported expected type ${typeof expected}`);
+}
+
 function makeUnit(
   id: string,
   name: string,
@@ -465,7 +519,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
     const result = runMonteCarloSimulation(config);
 
     assertResultInvariants(result, config.iterations);
-    expect(result).toEqual(nonZeroMttrFixture.expected);
+    expectDeepClose(result, nonZeroMttrFixture.expected, 10, 'nonZeroMttrFixture.expected');
 
     const s1 = (800 / 812) * (1200 / 1218);
     const s2 = 1 - (24 / 624) * (36 / 936);

@@ -45,6 +45,60 @@ function makeTextInput(value, maxLength = 100) {
   return input;
 }
 
+function makeErrorHint(id) {
+  const hint = el('p', 'field-error-hint');
+  hint.id = id;
+  hint.setAttribute('role', 'alert');
+  hint.hidden = true;
+  return hint;
+}
+
+function showHint(hintEl, message) {
+  hintEl.textContent = message;
+  hintEl.hidden = false;
+}
+
+function clearHint(hintEl) {
+  hintEl.textContent = '';
+  hintEl.hidden = true;
+}
+
+function bindValidatedNumber(input, { validate, getCommitted, onValid, hintEl, getErrorMessage }) {
+  const parseValue = () => {
+    if (input.value.trim() === '') {
+      return NaN;
+    }
+    return Number(input.value);
+  };
+
+  input.addEventListener('input', () => {
+    const val = parseValue();
+    if (Number.isFinite(val) && validate(val)) {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+      clearHint(hintEl);
+      onValid(val);
+    } else {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', hintEl.id);
+      showHint(hintEl, getErrorMessage());
+    }
+  });
+
+  const revertIfInvalid = () => {
+    const val = parseValue();
+    if (!Number.isFinite(val) || !validate(val)) {
+      input.value = String(getCommitted());
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+      showHint(hintEl, `Reverted: ${getErrorMessage()}`);
+    }
+  };
+
+  input.addEventListener('change', revertIfInvalid);
+  input.addEventListener('blur', revertIfInvalid);
+}
+
 export function initInspectorDrawer(drawerEl, closeBtnEl, onClose) {
   closeBtnEl.replaceChildren(createCloseIcon());
   closeBtnEl.addEventListener('click', onClose);
@@ -60,12 +114,7 @@ export function initInspectorDrawer(drawerEl, closeBtnEl, onClose) {
   });
 }
 
-export function renderInspectorDrawer(
-  refs,
-  config,
-  selection,
-  callbacks
-) {
+export function renderInspectorDrawer(refs, config, selection, callbacks) {
   const { drawerEl, kickerEl, titleEl, bodyEl } = refs;
 
   if (!selection) {
@@ -101,16 +150,30 @@ export function renderInspectorDrawer(
   // Stage Configuration Section
   const stageSec = el('section', 'inspector-section');
   stageSec.append(el('h3', '', 'Stage Configuration'));
+  const stageHint = makeErrorHint('insp-stage-error');
 
   const stageNameInput = makeTextInput(stage.name, 100);
   stageNameInput.addEventListener('input', () => {
     const trimmed = stageNameInput.value.trim();
     if (trimmed.length > 0 && trimmed.length <= 100) {
+      stageNameInput.removeAttribute('aria-invalid');
+      clearHint(stageHint);
       stage.name = trimmed;
       if (!unit) {
         titleEl.textContent = trimmed;
       }
       callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
+    } else {
+      stageNameInput.setAttribute('aria-invalid', 'true');
+      showHint(stageHint, 'Stage Name must be 1 to 100 characters.');
+    }
+  });
+  stageNameInput.addEventListener('blur', () => {
+    const trimmed = stageNameInput.value.trim();
+    if (trimmed.length === 0 || trimmed.length > 100) {
+      stageNameInput.value = stage.name;
+      stageNameInput.removeAttribute('aria-invalid');
+      showHint(stageHint, 'Reverted: Stage Name must be 1 to 100 characters.');
     }
   });
   stageSec.append(makeField('insp-stage-name', 'Stage Name', stageNameInput));
@@ -155,12 +218,16 @@ export function renderInspectorDrawer(
     callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: true });
   });
 
-  reqInput.addEventListener('input', () => {
-    const parsed = Number.parseInt(reqInput.value, 10);
-    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= stage.units.length) {
-      stage.requiredUnits = parsed;
+  bindValidatedNumber(reqInput, {
+    validate: (val) => Number.isInteger(val) && val >= 1 && val <= stage.units.length,
+    getCommitted: () => stage.requiredUnits,
+    onValid: (val) => {
+      stage.requiredUnits = val;
       callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-    }
+    },
+    hintEl: stageHint,
+    getErrorMessage: () =>
+      `Required units (k) must be an integer between 1 and ${stage.units.length}.`,
   });
 
   degradedCheckbox.addEventListener('change', () => {
@@ -180,7 +247,7 @@ export function renderInspectorDrawer(
   const degradedRow = el('label', 'checkbox-row');
   degradedRow.htmlFor = 'insp-degraded-credit';
   degradedRow.append(degradedCheckbox, el('span', '', 'Allow degraded capacity below k-of-n'));
-  stageSec.append(degradedRow);
+  stageSec.append(degradedRow, stageHint);
 
   sections.push(stageSec);
 
@@ -188,14 +255,28 @@ export function renderInspectorDrawer(
     // Unit Identity & Capacity
     const unitSec = el('section', 'inspector-section');
     unitSec.append(el('h3', '', 'Unit Identity & Capacity'));
+    const unitHint = makeErrorHint('insp-unit-error');
 
     const unitNameInput = makeTextInput(unit.name, 100);
     unitNameInput.addEventListener('input', () => {
       const trimmed = unitNameInput.value.trim();
       if (trimmed.length > 0 && trimmed.length <= 100) {
+        unitNameInput.removeAttribute('aria-invalid');
+        clearHint(unitHint);
         unit.name = trimmed;
         titleEl.textContent = trimmed;
         callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
+      } else {
+        unitNameInput.setAttribute('aria-invalid', 'true');
+        showHint(unitHint, 'Unit Name must be 1 to 100 characters.');
+      }
+    });
+    unitNameInput.addEventListener('blur', () => {
+      const trimmed = unitNameInput.value.trim();
+      if (trimmed.length === 0 || trimmed.length > 100) {
+        unitNameInput.value = unit.name;
+        unitNameInput.removeAttribute('aria-invalid');
+        showHint(unitHint, 'Reverted: Unit Name must be 1 to 100 characters.');
       }
     });
     unitSec.append(makeField('insp-unit-name', 'Unit Name', unitNameInput));
@@ -214,12 +295,15 @@ export function renderInspectorDrawer(
     });
 
     const capInput = makeNumberInput(unit.capacity, { min: 0.0001, max: 1000000000 });
-    capInput.addEventListener('input', () => {
-      const val = Number(capInput.value);
-      if (Number.isFinite(val) && val > 0 && val <= 1000000000) {
+    bindValidatedNumber(capInput, {
+      validate: (val) => val > 0 && val <= 1000000000,
+      getCommitted: () => unit.capacity,
+      onValid: (val) => {
         unit.capacity = val;
         callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-      }
+      },
+      hintEl: unitHint,
+      getErrorMessage: () => 'Capacity must be > 0 and <= 1,000,000,000.',
     });
 
     const unitRow = el('div', 'form-row-2');
@@ -227,12 +311,13 @@ export function renderInspectorDrawer(
       makeField('insp-unit-type', 'Equipment Type', eqSelect),
       makeField('insp-unit-cap', `Capacity (${config.flowUnit})`, capInput)
     );
-    unitSec.append(unitRow);
+    unitSec.append(unitRow, unitHint);
     sections.push(unitSec);
 
     // Failure & Repair Distributions
     const distSec = el('section', 'inspector-section');
     distSec.append(el('h3', '', 'Failure & Repair Distributions'));
+    const distHint = makeErrorHint('insp-dist-error');
 
     const failTypeSelect = document.createElement('select');
     for (const [val, label] of [
@@ -261,13 +346,15 @@ export function renderInspectorDrawer(
         unit.failureDist = {
           type: 'weibull',
           beta: 1.8,
-          etaHours: Number.isFinite(currentMttf) && currentMttf >= 1 ? Math.round(currentMttf) : 2000,
+          etaHours:
+            Number.isFinite(currentMttf) && currentMttf >= 1 ? Math.round(currentMttf) : 2000,
         };
       } else {
         const currentMttf = getImpliedMttfHours(unit.failureDist);
         unit.failureDist = {
           type: 'exponential',
-          mttfHours: Number.isFinite(currentMttf) && currentMttf >= 1 ? Math.round(currentMttf) : 2000,
+          mttfHours:
+            Number.isFinite(currentMttf) && currentMttf >= 1 ? Math.round(currentMttf) : 2000,
         };
       }
       callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: true });
@@ -275,22 +362,26 @@ export function renderInspectorDrawer(
 
     if (unit.failureDist.type === 'exponential') {
       const mttfInput = makeNumberInput(unit.failureDist.mttfHours, { min: 1, max: 1000000 });
-      mttfInput.addEventListener('input', () => {
-        const val = Number(mttfInput.value);
-        if (Number.isFinite(val) && val >= 1 && val <= 1000000) {
+      bindValidatedNumber(mttfInput, {
+        validate: (val) => val >= 1 && val <= 1000000,
+        getCommitted: () => unit.failureDist.mttfHours,
+        onValid: (val) => {
           unit.failureDist = { type: 'exponential', mttfHours: val };
           refreshImplied();
           callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+        },
+        hintEl: distHint,
+        getErrorMessage: () => 'MTTF must be between 1 and 1,000,000 hours.',
       });
       distSec.append(makeField('insp-mttf', 'MTTF (hours)', mttfInput));
     } else {
       const betaInput = makeNumberInput(unit.failureDist.beta, { min: 0.2, max: 20, step: 0.1 });
       const etaInput = makeNumberInput(unit.failureDist.etaHours, { min: 1, max: 1000000 });
 
-      betaInput.addEventListener('input', () => {
-        const val = Number(betaInput.value);
-        if (Number.isFinite(val) && val >= 0.2 && val <= 20) {
+      bindValidatedNumber(betaInput, {
+        validate: (val) => val >= 0.2 && val <= 20,
+        getCommitted: () => unit.failureDist.beta,
+        onValid: (val) => {
           unit.failureDist = {
             type: 'weibull',
             beta: val,
@@ -298,11 +389,15 @@ export function renderInspectorDrawer(
           };
           refreshImplied();
           callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+        },
+        hintEl: distHint,
+        getErrorMessage: () => 'Weibull shape β must be between 0.2 and 20.',
       });
-      etaInput.addEventListener('input', () => {
-        const val = Number(etaInput.value);
-        if (Number.isFinite(val) && val >= 1 && val <= 1000000) {
+
+      bindValidatedNumber(etaInput, {
+        validate: (val) => val >= 1 && val <= 1000000,
+        getCommitted: () => unit.failureDist.etaHours,
+        onValid: (val) => {
           unit.failureDist = {
             type: 'weibull',
             beta: unit.failureDist.beta,
@@ -310,7 +405,9 @@ export function renderInspectorDrawer(
           };
           refreshImplied();
           callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+        },
+        hintEl: distHint,
+        getErrorMessage: () => 'Weibull scale η must be between 1 and 1,000,000 hours.',
       });
 
       const weibullRow = el('div', 'form-row-2');
@@ -346,15 +443,18 @@ export function renderInspectorDrawer(
       callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
     });
 
-    mttrInput.addEventListener('input', () => {
-      const val = Number(mttrInput.value);
-      if (Number.isFinite(val) && val >= 0 && val <= 100000) {
+    bindValidatedNumber(mttrInput, {
+      validate: (val) => val >= 0 && val <= 100000,
+      getCommitted: () => unit.repairDist.mttrHours,
+      onValid: (val) => {
         unit.repairDist = {
           type: unit.repairDist.type,
           mttrHours: val,
         };
         callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-      }
+      },
+      hintEl: distHint,
+      getErrorMessage: () => 'MTTR must be between 0 and 100,000 hours.',
     });
 
     const repairRow = el('div', 'form-row-2');
@@ -362,12 +462,13 @@ export function renderInspectorDrawer(
       makeField('insp-repair-type', 'Repair Distribution', repairTypeSelect),
       makeField('insp-mttr', 'MTTR (hours)', mttrInput)
     );
-    distSec.append(repairRow);
+    distSec.append(repairRow, distHint);
     sections.push(distSec);
 
     // Planned Maintenance (PM)
     const pmSec = el('section', 'inspector-section');
     pmSec.append(el('h3', '', 'Planned Maintenance (PM)'));
+    const pmHint = makeErrorHint('insp-pm-error');
 
     const pmEnabledCheckbox = document.createElement('input');
     pmEnabledCheckbox.type = 'checkbox';
@@ -391,34 +492,49 @@ export function renderInspectorDrawer(
       const durationInput = makeNumberInput(unit.pm.durationHours, { min: 0.1, max: 87599 });
       const offsetInput = makeNumberInput(unit.pm.startOffsetHours, { min: 0, max: 87600 });
 
-      intervalInput.addEventListener('input', () => {
-        const val = Number(intervalInput.value);
-        if (
-          unit.pm &&
-          Number.isFinite(val) &&
-          val >= 1 &&
-          val <= 87600 &&
-          val > unit.pm.durationHours
-        ) {
-          unit.pm = { ...unit.pm, intervalHours: val };
-          callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+      bindValidatedNumber(intervalInput, {
+        validate: (val) =>
+          unit.pm !== null && val >= 1 && val <= 87600 && val > unit.pm.durationHours,
+        getCommitted: () => (unit.pm ? unit.pm.intervalHours : 4380),
+        onValid: (val) => {
+          if (unit.pm) {
+            unit.pm = { ...unit.pm, intervalHours: val };
+            callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
+          }
+        },
+        hintEl: pmHint,
+        getErrorMessage: () =>
+          'Interval must be 1–87,600 h and strictly greater than Duration.',
       });
 
-      durationInput.addEventListener('input', () => {
-        const val = Number(durationInput.value);
-        if (unit.pm && Number.isFinite(val) && val > 0 && val < unit.pm.intervalHours) {
-          unit.pm = { ...unit.pm, durationHours: val };
-          callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+      bindValidatedNumber(durationInput, {
+        validate: (val) =>
+          unit.pm !== null &&
+          val > 0 &&
+          val < unit.pm.intervalHours &&
+          config.horizonHours + val > config.horizonHours,
+        getCommitted: () => (unit.pm ? unit.pm.durationHours : 24),
+        onValid: (val) => {
+          if (unit.pm) {
+            unit.pm = { ...unit.pm, durationHours: val };
+            callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
+          }
+        },
+        hintEl: pmHint,
+        getErrorMessage: () => 'Duration must be > 0 and strictly less than Interval.',
       });
 
-      offsetInput.addEventListener('input', () => {
-        const val = Number(offsetInput.value);
-        if (unit.pm && Number.isFinite(val) && val >= 0 && val <= 87600) {
-          unit.pm = { ...unit.pm, startOffsetHours: val };
-          callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
-        }
+      bindValidatedNumber(offsetInput, {
+        validate: (val) => unit.pm !== null && val >= 0 && val <= 87600,
+        getCommitted: () => (unit.pm ? unit.pm.startOffsetHours : 0),
+        onValid: (val) => {
+          if (unit.pm) {
+            unit.pm = { ...unit.pm, startOffsetHours: val };
+            callbacks.onConfigChanged({ rerenderCanvas: true, rerenderInspector: false });
+          }
+        },
+        hintEl: pmHint,
+        getErrorMessage: () => 'Start Offset must be between 0 and 87,600 hours.',
       });
 
       const pmRow = el('div', 'form-row-2');
@@ -426,8 +542,7 @@ export function renderInspectorDrawer(
         makeField('insp-pm-interval', 'Interval (h)', intervalInput),
         makeField('insp-pm-duration', 'Duration (h)', durationInput)
       );
-      pmSec.append(pmRow);
-      pmSec.append(makeField('insp-pm-offset', 'Start Offset (h)', offsetInput));
+      pmSec.append(pmRow, makeField('insp-pm-offset', 'Start Offset (h)', offsetInput), pmHint);
     }
 
     sections.push(pmSec);
