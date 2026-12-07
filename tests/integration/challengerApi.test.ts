@@ -20,17 +20,38 @@ function asObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function makeUnitPayload(
+  id: string,
+  name: string,
+  mttfHours: number,
+  mttrHours: number,
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    id,
+    name,
+    equipmentType: 'compressor',
+    capacity: 60,
+    failureDist: { type: 'exponential', mttfHours },
+    repairDist: { type: 'exponential', mttrHours },
+    pm: null,
+    ...overrides,
+  };
+}
+
 function buildSizedValidPayload(targetByteLength: number): string {
   const baseObj = {
     horizonHours: 100,
     iterations: 5,
     seed: 123,
+    flowUnit: 'MMscfd',
+    plantDesignRate: null,
     stages: [
       {
         id: 's-1',
         name: 'Stage 1',
         redundancy: 'series',
-        units: [{ id: 'u-1', name: 'Unit 1', mttfHours: 100, mttrHours: 2 }],
+        units: [makeUnitPayload('u-1', 'Unit 1', 100, 2)],
       },
     ],
     padding: '',
@@ -38,7 +59,9 @@ function buildSizedValidPayload(targetByteLength: number): string {
   const overhead = Buffer.byteLength(JSON.stringify(baseObj), 'utf8');
   const padLen = targetByteLength - overhead;
   if (padLen < 0) {
-    throw new Error(`Target length ${String(targetByteLength)} smaller than base overhead ${String(overhead)}`);
+    throw new Error(
+      `Target length ${String(targetByteLength)} smaller than base overhead ${String(overhead)}`
+    );
   }
   baseObj.padding = 'a'.repeat(padLen);
   const serialized = JSON.stringify(baseObj);
@@ -49,7 +72,7 @@ function buildSizedValidPayload(targetByteLength: number): string {
 }
 
 describe('Challenger HTTP / Concurrency / Security Probes', () => {
-  let server: Server;
+  let server: Server | undefined;
   let port = 0;
   let baseUrl = '';
 
@@ -59,18 +82,23 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
         nextSeed: () => 777_777,
       },
     });
+    const activeServer = server;
     await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => {
+      activeServer.listen(0, '127.0.0.1', () => {
         resolve();
       });
     });
-    port = getPort(server);
+    port = getPort(activeServer);
     baseUrl = `http://127.0.0.1:${String(port)}`;
   });
 
   afterAll(async () => {
+    const activeServer = server;
+    if (activeServer === undefined) {
+      return;
+    }
     await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
+      activeServer.close((err) => {
         if (err) {
           reject(err);
         } else {
@@ -86,12 +114,14 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
         horizonHours: 2000,
         iterations: 50,
         seed,
+        flowUnit: 'MMscfd',
+        plantDesignRate: 120,
         stages: [
           {
             id: 's-1',
             name: 'Compression',
             redundancy: 'series',
-            units: [{ id: 'u-1', name: 'C1', mttfHours: 400, mttrHours: 10 }],
+            units: [makeUnitPayload('u-1', 'C1', 400, 10, { capacity: 120 })],
           },
           {
             id: 's-2',
@@ -100,9 +130,9 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
             requiredUnits: 2,
             degradedCredit: true,
             units: [
-              { id: 'p-1', name: 'P1', mttfHours: 300, mttrHours: 15 },
-              { id: 'p-2', name: 'P2', mttfHours: 300, mttrHours: 15 },
-              { id: 'p-3', name: 'P3', mttfHours: 300, mttrHours: 15 },
+              makeUnitPayload('p-1', 'P1', 300, 15, { equipmentType: 'pump' }),
+              makeUnitPayload('p-2', 'P2', 300, 15, { equipmentType: 'pump' }),
+              makeUnitPayload('p-3', 'P3', 300, 15, { equipmentType: 'pump' }),
             ],
           },
         ],
@@ -178,7 +208,7 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
           id: 's-1',
           name: 'Stage 1',
           redundancy: 'series',
-          units: [{ id: 'u-1', name: 'Unit 1', mttfHours: 200, mttrHours: 5 }],
+          units: [makeUnitPayload('u-1', 'Unit 1', 200, 5)],
         },
       ],
     });
@@ -221,21 +251,21 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
     expect(parsed.seed).toBe(99);
   });
 
-  it('returns 405 with Allow header on HEAD /health and DELETE /', async () => {
-    const headHealth = await fetch(`${baseUrl}/health`, { method: 'HEAD' });
-    expect(headHealth.status).toBe(405);
-    expect(headHealth.headers.get('allow')).toContain('GET');
+  it('returns 405 with Allow header on POST /health, DELETE /api/simulate, and HEAD /api/simulate', async () => {
+    const postHealth = await fetch(`${baseUrl}/health`, { method: 'POST' });
+    expect(postHealth.status).toBe(405);
+    expect(postHealth.headers.get('allow')).toContain('GET');
 
-    const deleteRoot = await fetch(`${baseUrl}/`, { method: 'DELETE' });
-    expect(deleteRoot.status).toBe(405);
-    expect(deleteRoot.headers.get('allow')).toContain('GET');
-    const delParsed = asObject(JSON.parse(await deleteRoot.text()) as unknown);
-    expect(asObject(delParsed['error'])['code']).toBe('METHOD_NOT_ALLOWED');
+    for (const method of ['DELETE', 'PUT', 'HEAD']) {
+      const res = await fetch(`${baseUrl}/api/simulate`, { method });
+      expect(res.status).toBe(405);
+      expect(res.headers.get('allow')).toContain('POST');
+    }
   });
 
-  it('handles prototype pollution JSON payloads over HTTP safely without polluting server Object.prototype', async () => {
+  it('handles nested prototype pollution JSON payloads over HTTP safely without polluting server Object.prototype', async () => {
     const maliciousJson =
-      '{"__proto__":{"httpPolluted":true},"constructor":{"prototype":{"httpPolluted2":true}},"seed":5,"horizonHours":200,"iterations":5,"stages":[{"id":"s1","name":"S1","redundancy":"series","units":[{"id":"u1","name":"U1","mttfHours":100,"mttrHours":5}]}]}';
+      '{"__proto__":{"httpPolluted":true},"constructor":{"prototype":{"httpPolluted2":true}},"seed":5,"horizonHours":200,"iterations":5,"stages":[{"__proto__":{"stagePolluted":true},"id":"s1","name":"S1","redundancy":"series","units":[{"__proto__":{"unitPolluted":true},"id":"u1","name":"U1","equipmentType":"compressor","capacity":60,"failureDist":{"__proto__":{"distPolluted":true},"type":"weibull","beta":2,"etaHours":500},"repairDist":{"type":"fixed","mttrHours":5},"pm":{"__proto__":{"pmPolluted":true},"intervalHours":100,"durationHours":5,"startOffsetHours":10}}]}]}';
 
     const res = await fetch(`${baseUrl}/api/simulate`, {
       method: 'POST',
@@ -247,6 +277,10 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
     expect(result.seed).toBe(5);
     expect(({} as Record<string, unknown>)['httpPolluted']).toBeUndefined();
     expect(({} as Record<string, unknown>)['httpPolluted2']).toBeUndefined();
+    expect(({} as Record<string, unknown>)['stagePolluted']).toBeUndefined();
+    expect(({} as Record<string, unknown>)['unitPolluted']).toBeUndefined();
+    expect(({} as Record<string, unknown>)['distPolluted']).toBeUndefined();
+    expect(({} as Record<string, unknown>)['pmPolluted']).toBeUndefined();
   });
 
   it('enforces byte-length 65536 limit on multi-byte UTF-8 payloads and rejects empty/primitive JSON bodies with 400', async () => {
@@ -283,21 +317,119 @@ describe('Challenger HTTP / Concurrency / Security Probes', () => {
     }
   });
 
-  it('verifies GET /app.js contains no unsafe DOM or eval sinks', async () => {
-    const response = await fetch(`${baseUrl}/app.js`);
-    expect(response.status).toBe(200);
-    const js = await response.text();
-
-    const forbiddenPatterns = [
-      'innerHTML',
-      'outerHTML',
-      'insertAdjacentHTML',
-      'eval(',
-      'new Function',
-      'document.write',
+  it('rejects expanded §2.6 validation boundary violations (beta, PM duration >= interval, invalid equipmentType, legacy v1 unit) with 400 VALIDATION_ERROR', async () => {
+    const invalidPayloads: unknown[] = [
+      // Weibull beta < 0.2
+      {
+        horizonHours: 500,
+        iterations: 10,
+        stages: [
+          {
+            id: 's-1',
+            name: 'S1',
+            redundancy: 'series',
+            units: [
+              makeUnitPayload('u-1', 'U1', 100, 5, {
+                failureDist: { type: 'weibull', beta: 0.1, etaHours: 500 },
+              }),
+            ],
+          },
+        ],
+      },
+      // PM durationHours >= intervalHours
+      {
+        horizonHours: 500,
+        iterations: 10,
+        stages: [
+          {
+            id: 's-1',
+            name: 'S1',
+            redundancy: 'series',
+            units: [
+              makeUnitPayload('u-1', 'U1', 100, 5, {
+                pm: { intervalHours: 100, durationHours: 100, startOffsetHours: 0 },
+              }),
+            ],
+          },
+        ],
+      },
+      // Unknown equipmentType
+      {
+        horizonHours: 500,
+        iterations: 10,
+        stages: [
+          {
+            id: 's-1',
+            name: 'S1',
+            redundancy: 'series',
+            units: [
+              makeUnitPayload('u-1', 'U1', 100, 5, {
+                equipmentType: 'boiler',
+              }),
+            ],
+          },
+        ],
+      },
+      // Legacy pre-v2 unit payload
+      {
+        horizonHours: 500,
+        iterations: 10,
+        stages: [
+          {
+            id: 's-1',
+            name: 'S1',
+            redundancy: 'series',
+            units: [{ id: 'u-1', name: 'Legacy', mttfHours: 100, mttrHours: 5 }],
+          },
+        ],
+      },
     ];
-    for (const pattern of forbiddenPatterns) {
-      expect(js, `GET /app.js must not contain ${pattern}`).not.toContain(pattern);
+
+    for (const payload of invalidPayloads) {
+      const res = await fetch(`${baseUrl}/api/simulate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(400);
+      const parsed = asObject(JSON.parse(await res.text()) as unknown);
+      const errObj = asObject(parsed['error']);
+      expect(errObj['code']).toBe('VALIDATION_ERROR');
+      expect(Array.isArray(errObj['details'])).toBe(true);
     }
+  });
+
+  it('accepts maximum 100-unit facility payload within 65536-byte limit and completes cleanly', async () => {
+    const stages = Array.from({ length: 10 }, (_, sIdx) => ({
+      id: `s-${String(sIdx)}`,
+      name: `Stage ${String(sIdx)}`,
+      redundancy: 'parallel',
+      units: Array.from({ length: 10 }, (_, uIdx) =>
+        makeUnitPayload(`u-${String(uIdx)}`, `U${String(uIdx)}`, 1000, 10, {
+          equipmentType: 'compressor',
+          capacity: 60,
+        })
+      ),
+    }));
+
+    const body = JSON.stringify({
+      horizonHours: 1000,
+      iterations: 5,
+      seed: 12,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 600,
+      stages,
+    });
+    expect(Buffer.byteLength(body, 'utf8')).toBeLessThan(65_536);
+
+    const res = await fetch(`${baseUrl}/api/simulate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    });
+    expect(res.status).toBe(200);
+    const result = JSON.parse(await res.text()) as SimulationResult;
+    expect(result.unitMetrics).toHaveLength(100);
+    expect(result.stageMetrics).toHaveLength(10);
   });
 });

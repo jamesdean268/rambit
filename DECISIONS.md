@@ -39,6 +39,23 @@ Record significant technical, architectural, and workflow decisions here in reve
 
 ---
 
+## ADR-0003: Oil & Gas Compression Reliability & Throughput DES Model, Weibull/PM Mechanics & Modular P&ID Web UI
+
+- **Date**: 2026-12-07
+- **Status**: Accepted
+- **Context**: `rambit` needed to evolve from a minimal single-screen exponential RAM form into an engineering-grade **Oil & Gas Compression Reliability & Throughput Simulator** supporting industrial P&ID topology authoring, equipment types, heterogeneous unit nameplate capacities, optional plant design rate capping, Weibull wear-out failures, fixed/exponential repair times, staggered Planned Maintenance (PM) with wear-out reset, and graphical criticality/Pareto analysis, while strictly preserving `ADR-0002`'s zero third-party runtime dependency posture, strict layer boundaries, and `'unsafe-inline'`-free CSP.
+- **Decision**:
+  1. **Equipment Catalog & Capacity/Bottleneck Throughput Model (`src/domain/`)**: Introduce 8 oil & gas equipment types (`wellhead`, `separator`, `compressor`, `pump`, `cooler`, `valve`, `vessel`, `driver`) with default MTTF/MTTR/capacity metadata (`src/domain/equipment.ts`). Replace normalized `0..1` stage throughput with explicit numeric unit `capacity` (`> 0`), plant `flowUnit` (`MMscfd | bbl/d | % | t/d`), and optional `plantDesignRate`. Each stage aggregates capacity across `'UP'` units when `upCount >= requiredUnits` (or when `k-out-of-n` has `degradedCredit: true`), system throughput is `min(plantDesignRate, min(stageOutputs))`, and `bottleneckShare` tracks the fraction of horizon each stage restricts throughput below `targetRate`.
+  2. **2-Parameter Weibull Failure & Fixed/Exponential Repair Distributions (`src/domain/prng.ts`, `analytical.ts`)**: Support `FailureDistribution` (`exponential` or 2-parameter `weibull` with shape `beta` and scale `etaHours`) and `RepairDistribution` (`exponential` or `fixed`). Compute Weibull implied MTTF via a pure Lanczos Gamma approximation (`g = 7`, 9 coefficients with reflection formula for `z < 0.5`) so closed-form RBD analytical availability (`mttf / (mttf + mttr)`) works consistently across both exponential and Weibull units.
+  3. **3-State Unit Machine, Staggered PM & Counterfactual Downtime Partition (`src/domain/simulator.ts`)**: Model each unit as `'UP' | 'UNPLANNED_DOWN' | 'PLANNED_DOWN'`. Scheduled PM resets the unit's wear-out failure clock ("as-good-as-new") upon completion. If a calendar PM slot falls due while a unit is in `'UNPLANNED_DOWN'`, transition directly from `'UNPLANNED_DOWN'` to `'PLANNED_DOWN'` upon repair completion to avoid phantom UP/DOWN system trip counts. Partition system downtime into Planned vs Unplanned via a counterfactual check (`wouldBeUpWithoutPm` treating `'PLANNED_DOWN'` as `'UP'`), guaranteeing `meanPlannedDowntimeHours + meanUnplannedDowntimeHours === meanDowntimeHours`.
+  4. **Modular Vanilla JS/SVG/CSS P&ID Frontend (`src/web/public/`)**: Serve a zero-dependency ES-module frontend from `src/web/public/` (copied to `dist/web/public/` during build) featuring a dot-grid stage-column P&ID schematic builder with parallel manifold pipe rails, 8 custom `createElementNS` SVG P&ID icons, slide-over Inspector Drawer / mobile bottom sheet, URL-hash-synced Builder/Results views, `localStorage` persistence with strict schema validation, JSON Export/Import, Light/Dark themes, and zero unsafe DOM/SVG sinks (`innerHTML`, `eval`, etc.).
+- **Consequences**:
+  - `src/domain/` remains 100% pure, deterministic, and independent of I/O or runtime dependencies while faithfully modeling wear-out, staggered turnarounds, and facility capacity bottlenecks.
+  - Breaking changes to the initial v1 scaffold payload and golden fixtures are cleanly captured in `docs/specs/oil-gas-pid-simulator.md` and validated at both domain (`validateDomainConfig`) and application (`validateSimulationInput`) boundaries.
+  - Modular static ES modules avoid introducing React/Vite/D3/Chart.js build toolchains and preserve strict CSP (`script-src 'self'; style-src 'self'`).
+
+---
+
 ## Template: ADR-XXXX: `<Short Title>`
 
 - **Date**: YYYY-MM-DD

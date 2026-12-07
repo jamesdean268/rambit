@@ -21,7 +21,7 @@ function asObject(value: unknown): Record<string, unknown> {
 }
 
 describe('POST /api/simulate integration', () => {
-  let server: Server;
+  let server: Server | undefined;
   let baseUrl = '';
 
   beforeAll(async () => {
@@ -30,17 +30,22 @@ describe('POST /api/simulate integration', () => {
         nextSeed: () => 42,
       },
     });
+    const activeServer = server;
     await new Promise<void>((resolve) => {
-      server.listen(0, '127.0.0.1', () => {
+      activeServer.listen(0, '127.0.0.1', () => {
         resolve();
       });
     });
-    baseUrl = `http://127.0.0.1:${String(getPort(server))}`;
+    baseUrl = `http://127.0.0.1:${String(getPort(activeServer))}`;
   });
 
   afterAll(async () => {
+    const activeServer = server;
+    if (activeServer === undefined) {
+      return;
+    }
     await new Promise<void>((resolve, reject) => {
-      server.close((err) => {
+      activeServer.close((err) => {
         if (err) {
           reject(err);
         } else {
@@ -70,6 +75,9 @@ describe('POST /api/simulate integration', () => {
       expected.analyticalSystemAvailability,
       12
     );
+    expect(result.summary.flowUnit).toBe(expected.summary.flowUnit);
+    expect(result.summary.plantDesignRate).toBe(expected.summary.plantDesignRate);
+    expect(result.summary.targetRate).toBe(expected.summary.targetRate);
     expect(result.summary.meanOperationalAvailability).toBeCloseTo(
       expected.summary.meanOperationalAvailability,
       12
@@ -81,6 +89,11 @@ describe('POST /api/simulate integration', () => {
     expect(result.summary.meanProductionAvailability).toBeGreaterThan(
       result.summary.meanOperationalAvailability
     );
+    expect(result.summary.meanDeliveredCapacity).toBeCloseTo(
+      expected.summary.meanDeliveredCapacity,
+      10
+    );
+    expect(result.summary.meanLostCapacity).toBeCloseTo(expected.summary.meanLostCapacity, 10);
     expect(result.summary.p10Availability).toBeCloseTo(expected.summary.p10Availability, 12);
     expect(result.summary.p50Availability).toBeCloseTo(expected.summary.p50Availability, 12);
     expect(result.summary.p90Availability).toBeCloseTo(expected.summary.p90Availability, 12);
@@ -92,12 +105,41 @@ describe('POST /api/simulate integration', () => {
       12
     );
     expect(result.summary.meanDowntimeHours).toBeCloseTo(expected.summary.meanDowntimeHours, 10);
+    expect(result.summary.meanPlannedDowntimeHours).toBe(expected.summary.meanPlannedDowntimeHours);
+    expect(result.summary.meanUnplannedDowntimeHours).toBeCloseTo(
+      expected.summary.meanUnplannedDowntimeHours,
+      10
+    );
     expect(result.summary.meanFailureCount).toBeCloseTo(expected.summary.meanFailureCount, 12);
     expect(result.summary.meanFailureCount).toBeGreaterThan(0);
     expect(result.summary.meanLostProductionHours).toBeCloseTo(
       expected.summary.meanLostProductionHours,
       10
     );
+
+    expect(result.stageMetrics).toHaveLength(expected.stageMetrics.length);
+    for (let i = 0; i < expected.stageMetrics.length; i += 1) {
+      const actualStage = result.stageMetrics[i];
+      const expectedStage = expected.stageMetrics[i];
+      if (!actualStage || !expectedStage) {
+        throw new Error('Expected stage metric entry');
+      }
+      expect(actualStage.stageId).toBe(expectedStage.stageId);
+      expect(actualStage.stageName).toBe(expectedStage.stageName);
+      expect(actualStage.redundancy).toBe(expectedStage.redundancy);
+      expect(actualStage.requiredUnits).toBe(expectedStage.requiredUnits);
+      expect(actualStage.totalUnits).toBe(expectedStage.totalUnits);
+      expect(actualStage.nominalCapacity).toBe(expectedStage.nominalCapacity);
+      expect(actualStage.meanOperationalAvailability).toBeCloseTo(
+        expectedStage.meanOperationalAvailability,
+        12
+      );
+      expect(actualStage.meanDeliveredCapacity).toBeCloseTo(
+        expectedStage.meanDeliveredCapacity,
+        10
+      );
+      expect(actualStage.bottleneckShare).toBeCloseTo(expectedStage.bottleneckShare, 12);
+    }
 
     expect(result.unitMetrics).toHaveLength(expected.unitMetrics.length);
     for (let i = 0; i < expected.unitMetrics.length; i += 1) {
@@ -110,10 +152,22 @@ describe('POST /api/simulate integration', () => {
       expect(actualUnit.stageName).toBe(expectedUnit.stageName);
       expect(actualUnit.unitId).toBe(expectedUnit.unitId);
       expect(actualUnit.unitName).toBe(expectedUnit.unitName);
+      expect(actualUnit.equipmentType).toBe(expectedUnit.equipmentType);
+      expect(actualUnit.capacity).toBe(expectedUnit.capacity);
+      expect(actualUnit.impliedMttfHours).toBeCloseTo(expectedUnit.impliedMttfHours, 12);
+      expect(actualUnit.mttrHours).toBe(expectedUnit.mttrHours);
       expect(actualUnit.meanAvailability).toBeCloseTo(expectedUnit.meanAvailability, 12);
       expect(actualUnit.meanDowntimeHours).toBeCloseTo(expectedUnit.meanDowntimeHours, 10);
+      expect(actualUnit.meanPlannedDowntimeHours).toBe(expectedUnit.meanPlannedDowntimeHours);
+      expect(actualUnit.meanUnplannedDowntimeHours).toBeCloseTo(
+        expectedUnit.meanUnplannedDowntimeHours,
+        10
+      );
       expect(actualUnit.meanFailureCount).toBeCloseTo(expectedUnit.meanFailureCount, 12);
       expect(actualUnit.meanFailureCount).toBeGreaterThan(0);
+      expect(actualUnit.meanPlannedMaintenanceCount).toBe(
+        expectedUnit.meanPlannedMaintenanceCount
+      );
       expect(actualUnit.criticalityIndex).toBeCloseTo(expectedUnit.criticalityIndex, 12);
       expect(actualUnit.criticalityIndex).toBeGreaterThan(0);
     }
@@ -131,10 +185,77 @@ describe('POST /api/simulate integration', () => {
     }
   });
 
+  it('supports Weibull failureDist, Fixed repairDist, staggered PM, flowUnit, and plantDesignRate over HTTP', async () => {
+    const response = await fetch(`${baseUrl}/api/simulate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        horizonHours: 4380,
+        iterations: 50,
+        seed: 2026,
+        flowUnit: 'bbl/d',
+        plantDesignRate: 100,
+        stages: [
+          {
+            id: 'stage-comp',
+            name: 'Compression',
+            redundancy: 'k-out-of-n',
+            requiredUnits: 2,
+            degradedCredit: true,
+            units: [
+              {
+                id: 'comp-1',
+                name: 'Compressor A',
+                equipmentType: 'compressor',
+                capacity: 60,
+                failureDist: { type: 'weibull', beta: 2.5, etaHours: 2000 },
+                repairDist: { type: 'fixed', mttrHours: 24 },
+                pm: { intervalHours: 1460, durationHours: 24, startOffsetHours: 500 },
+              },
+              {
+                id: 'comp-2',
+                name: 'Compressor B',
+                equipmentType: 'compressor',
+                capacity: 60,
+                failureDist: { type: 'weibull', beta: 2.5, etaHours: 2000 },
+                repairDist: { type: 'fixed', mttrHours: 24 },
+                pm: { intervalHours: 1460, durationHours: 24, startOffsetHours: 1000 },
+              },
+              {
+                id: 'comp-3',
+                name: 'Compressor C',
+                equipmentType: 'driver',
+                capacity: 60,
+                failureDist: { type: 'exponential', mttfHours: 2400 },
+                repairDist: { type: 'exponential', mttrHours: 20 },
+                pm: null,
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const result = JSON.parse(await response.text()) as SimulationResult;
+    expect(result.summary.flowUnit).toBe('bbl/d');
+    expect(result.summary.plantDesignRate).toBe(100);
+    expect(result.summary.targetRate).toBe(100);
+    expect(result.summary.meanPlannedDowntimeHours).toBeGreaterThanOrEqual(0);
+    expect(result.summary.meanPlannedDowntimeHours + result.summary.meanUnplannedDowntimeHours).toBe(
+      result.summary.meanDowntimeHours
+    );
+    expect(result.stageMetrics).toHaveLength(1);
+    expect(result.unitMetrics[0]?.meanPlannedMaintenanceCount).toBeGreaterThan(0);
+    expect(result.unitMetrics[0]?.impliedMttfHours).toBeLessThan(2000);
+  });
+
   it('uses injected seedProvider when seed is omitted', async () => {
     const unseededRequest = {
       horizonHours: apiFixture.request.horizonHours,
       iterations: apiFixture.request.iterations,
+      flowUnit: apiFixture.request.flowUnit,
+      plantDesignRate: apiFixture.request.plantDesignRate,
       stages: apiFixture.request.stages,
     };
 
@@ -142,6 +263,27 @@ describe('POST /api/simulate integration', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(unseededRequest),
+    });
+
+    expect(response.status).toBe(200);
+    const result = JSON.parse(await response.text()) as SimulationResult;
+    expect(result.seed).toBe(42);
+  });
+
+  it('uses injected seedProvider and returns 200 when seed is explicitly null', async () => {
+    const nullSeedRequest = {
+      horizonHours: apiFixture.request.horizonHours,
+      iterations: apiFixture.request.iterations,
+      seed: null,
+      flowUnit: apiFixture.request.flowUnit,
+      plantDesignRate: apiFixture.request.plantDesignRate,
+      stages: apiFixture.request.stages,
+    };
+
+    const response = await fetch(`${baseUrl}/api/simulate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(nullSeedRequest),
     });
 
     expect(response.status).toBe(200);
@@ -181,6 +323,8 @@ describe('POST /api/simulate integration', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         horizonHours: 0,
+        flowUnit: 'invalid-unit',
+        plantDesignRate: -10,
         stages: [],
       }),
     });
@@ -202,7 +346,16 @@ describe('POST /api/simulate integration', () => {
           id: 's-1',
           name: 'A'.repeat(70_000),
           redundancy: 'series',
-          units: [{ id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 1 }],
+          units: [
+            {
+              id: 'u-1',
+              name: 'U1',
+              equipmentType: 'compressor',
+              capacity: 60,
+              failureDist: { type: 'exponential', mttfHours: 100 },
+              repairDist: { type: 'exponential', mttrHours: 1 },
+            },
+          ],
         },
       ],
     });
@@ -234,7 +387,16 @@ describe('POST /api/simulate integration', () => {
             id: 's-heavy',
             name: 'Heavy',
             redundancy: 'series',
-            units: [{ id: 'u-1', name: 'Fast Fail', mttfHours: 1, mttrHours: 1 }],
+            units: [
+              {
+                id: 'u-1',
+                name: 'Fast Fail',
+                equipmentType: 'compressor',
+                capacity: 60,
+                failureDist: { type: 'exponential', mttfHours: 1 },
+                repairDist: { type: 'exponential', mttrHours: 1 },
+              },
+            ],
           },
         ],
       }),

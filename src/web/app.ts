@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import path from 'node:path';
 import { simulateAvailability, type SeedProvider } from '../application/index.js';
 import { CryptoSeedProvider } from '../infrastructure/cryptoSeedProvider.js';
 import {
@@ -10,15 +12,62 @@ import {
   unsupportedMediaTypeError,
   writeJsonError,
 } from './httpErrors.js';
-import { renderAppJs, renderHomeHtml, renderStylesCss } from './views/home.js';
 
 export interface AppDependencies {
   readonly seedProvider?: SeedProvider;
 }
 
+interface StaticRouteSpec {
+  readonly relPath: string;
+  readonly contentType: string;
+  readonly includeCsp?: boolean;
+}
+
+interface LoadedStaticAsset {
+  readonly body: Buffer;
+  readonly contentType: string;
+  readonly includeCsp: boolean;
+}
+
 const MAX_BODY_BYTES = 65_536;
 const CONTENT_SECURITY_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+const STATIC_ROUTES: Readonly<Record<string, StaticRouteSpec>> = {
+  '/': { relPath: 'index.html', contentType: 'text/html; charset=utf-8', includeCsp: true },
+  '/styles.css': { relPath: 'styles.css', contentType: 'text/css; charset=utf-8' },
+  '/app.js': { relPath: 'app.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/icons.js': { relPath: 'js/icons.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/math.js': { relPath: 'js/math.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/presets.js': { relPath: 'js/presets.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/storage.js': { relPath: 'js/storage.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/builder.js': { relPath: 'js/builder.js', contentType: 'application/javascript; charset=utf-8' },
+  '/js/inspector.js': {
+    relPath: 'js/inspector.js',
+    contentType: 'application/javascript; charset=utf-8',
+  },
+  '/js/results.js': { relPath: 'js/results.js', contentType: 'application/javascript; charset=utf-8' },
+};
+
+function loadStaticAssets(): ReadonlyMap<string, LoadedStaticAsset> {
+  const publicRoot = path.resolve(import.meta.dirname, 'public');
+  const loaded = new Map<string, LoadedStaticAsset>();
+
+  for (const [route, spec] of Object.entries(STATIC_ROUTES)) {
+    const resolvedPath = path.resolve(publicRoot, spec.relPath);
+    if (!resolvedPath.startsWith(`${publicRoot}${path.sep}`)) {
+      throw new Error(`Resolved asset path escaped public root: ${resolvedPath}`);
+    }
+    const body = fs.readFileSync(resolvedPath);
+    loaded.set(route, {
+      body,
+      contentType: spec.contentType,
+      includeCsp: spec.includeCsp === true,
+    });
+  }
+
+  return loaded;
+}
 
 function applySecurityHeaders(res: ServerResponse): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -26,20 +75,16 @@ function applySecurityHeaders(res: ServerResponse): void {
   res.setHeader('Referrer-Policy', 'no-referrer');
 }
 
-function writeTextResponse(
-  res: ServerResponse,
-  statusCode: number,
-  contentType: string,
-  body: string,
-  extraHeaders?: Readonly<Record<string, string>>
-): void {
-  const payload = Buffer.from(body, 'utf8');
-  res.writeHead(statusCode, {
-    'Content-Type': contentType,
-    'Content-Length': payload.byteLength,
-    ...(extraHeaders ?? {}),
-  });
-  res.end(payload);
+function writeStaticResponse(res: ServerResponse, asset: LoadedStaticAsset): void {
+  const headers: Record<string, string | number> = {
+    'Content-Type': asset.contentType,
+    'Content-Length': asset.body.byteLength,
+  };
+  if (asset.includeCsp) {
+    headers['Content-Security-Policy'] = CONTENT_SECURITY_POLICY;
+  }
+  res.writeHead(200, headers);
+  res.end(asset.body);
 }
 
 function writeJsonResponse(res: ServerResponse, statusCode: number, data: unknown): void {
@@ -56,6 +101,14 @@ function isJsonContentType(headerValue: string | undefined): boolean {
     return false;
   }
   return /^application\/json(?:\s*;|$)/i.test(headerValue.trim());
+}
+
+function hasTraversalAttempt(rawUrl: string | undefined): boolean {
+  if (rawUrl === undefined) {
+    return false;
+  }
+  const rawPath = rawUrl.split('?')[0] ?? '';
+  return rawPath.includes('..') || rawPath.includes('\\') || /%2e/i.test(rawPath);
 }
 
 function parsePathname(rawUrl: string | undefined): string {
@@ -136,14 +189,17 @@ function handleSimulatePost(
 
 export function createApp(deps?: AppDependencies): Server {
   const seedProvider = deps?.seedProvider ?? new CryptoSeedProvider();
-  const homeHtml = renderHomeHtml();
-  const stylesCss = renderStylesCss();
-  const appJs = renderAppJs();
+  const staticAssets = loadStaticAssets();
 
   return createServer((req, res) => {
     applySecurityHeaders(res);
 
     const method = (req.method ?? 'GET').toUpperCase();
+    if (hasTraversalAttempt(req.url)) {
+      writeJsonError(res, mapErrorToHttp(notFoundError(req.url ?? '/')));
+      return;
+    }
+
     const pathname = parsePathname(req.url);
 
     if (pathname === '/health') {
@@ -169,32 +225,13 @@ export function createApp(deps?: AppDependencies): Server {
       return;
     }
 
-    if (pathname === '/') {
+    const asset = staticAssets.get(pathname);
+    if (asset !== undefined) {
       if (method !== 'GET') {
         writeJsonError(res, mapErrorToHttp(methodNotAllowedError(['GET'])));
         return;
       }
-      writeTextResponse(res, 200, 'text/html; charset=utf-8', homeHtml, {
-        'Content-Security-Policy': CONTENT_SECURITY_POLICY,
-      });
-      return;
-    }
-
-    if (pathname === '/styles.css') {
-      if (method !== 'GET') {
-        writeJsonError(res, mapErrorToHttp(methodNotAllowedError(['GET'])));
-        return;
-      }
-      writeTextResponse(res, 200, 'text/css; charset=utf-8', stylesCss);
-      return;
-    }
-
-    if (pathname === '/app.js') {
-      if (method !== 'GET') {
-        writeJsonError(res, mapErrorToHttp(methodNotAllowedError(['GET'])));
-        return;
-      }
-      writeTextResponse(res, 200, 'application/javascript; charset=utf-8', appJs);
+      writeStaticResponse(res, asset);
       return;
     }
 

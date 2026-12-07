@@ -29,6 +29,18 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/web/public/**/*.js'],
+    ...tseslint.configs.disableTypeChecked,
+  },
+  {
+    files: ['src/web/public/**/*.js'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+      },
+    },
+  },
+  {
     rules: {
       'no-debugger': 'error',
       'no-empty': ['error', { allowEmptyCatch: false }],
