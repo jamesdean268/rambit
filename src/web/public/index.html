@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>rambit — Oil &amp; Gas P&amp;ID RAM Simulator</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main workspace</a>
+
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="brand-mark" aria-hidden="true">R</span>
+      <div class="brand-text">
+        <h1>rambit</h1>
+        <p class="brand-subtitle">Oil &amp; Gas P&amp;ID RAM Simulator</p>
+      </div>
+    </div>
+
+    <nav class="topbar-tabs" aria-label="Workspace views">
+      <div class="tablist" role="tablist" aria-label="Simulator views">
+        <button
+          type="button"
+          id="tab-builder"
+          class="tab-btn"
+          role="tab"
+          aria-selected="true"
+          data-view="builder"
+        >System Builder</button>
+        <button
+          type="button"
+          id="tab-results"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          tabindex="-1"
+          data-view="results"
+        >Simulation Results</button>
+      </div>
+    </nav>
+
+    <div class="topbar-actions">
+      <div class="control-inline">
+        <label for="preset-select" class="control-label">Preset</label>
+        <select id="preset-select" class="select-compact" aria-label="Load plant preset">
+          <option value="gas-compression">Gas Compression Facility (Default)</option>
+          <option value="offshore-two-train">Offshore 2-Train Compression</option>
+          <option value="single-train-boost">Single-Train Boost Station</option>
+          <option value="blank">Blank Start</option>
+        </select>
+      </div>
+
+      <button type="button" id="export-btn" class="btn btn-secondary btn-sm">Export JSON</button>
+      <button type="button" id="import-btn" class="btn btn-secondary btn-sm">Import JSON</button>
+      <input type="file" id="import-file-input" class="visually-hidden" accept="application/json,.json" aria-label="Import plant JSON file">
+
+      <button
+        type="button"
+        id="theme-toggle"
+        class="btn btn-icon"
+        aria-label="Switch to dark theme"
+        aria-pressed="false"
+      >
+        <span id="theme-toggle-icon" class="icon-slot" aria-hidden="true"></span>
+        <span id="theme-toggle-label" class="theme-label">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace-shell">
+    <main id="main-content" class="workspace-main" tabindex="-1">
+      <section
+        id="builder-view"
+        class="view-panel"
+        role="tabpanel"
+        aria-labelledby="tab-builder"
+      >
+        <div class="canvas-toolbar">
+          <div class="canvas-title-group">
+            <h2 class="section-title">Process Flow &amp; P&amp;ID Schematic</h2>
+            <span id="topology-summary" class="badge badge-muted">0 stages · 0 units</span>
+          </div>
+          <p class="canvas-hint">Click any unit or stage header to inspect and configure parameters.</p>
+        </div>
+
+        <div class="schematic-stage-area">
+          <div
+            id="pid-canvas"
+            class="pid-canvas"
+            role="region"
+            aria-label="P&amp;ID Stage-Column Builder"
+          ></div>
+        </div>
+
+        <section class="bottom-bar" aria-label="Simulation controls and execution">
+          <form id="sim-settings-form" class="bottom-bar-grid" novalidate>
+            <div class="bar-field">
+              <label for="flow-unit-select">Flow Unit</label>
+              <select id="flow-unit-select" name="flowUnit">
+                <option value="MMscfd">MMscfd</option>
+                <option value="bbl/d">bbl/d</option>
+                <option value="%">%</option>
+                <option value="t/d">t/d</option>
+              </select>
+            </div>
+
+            <div class="bar-field">
+              <label for="plant-design-rate">Plant Design Rate</label>
+              <input
+                id="plant-design-rate"
+                name="plantDesignRate"
+                type="number"
+                min="0.0001"
+                max="1000000000"
+                step="any"
+                placeholder="Auto (Bottleneck)"
+              >
+            </div>
+
+            <div class="bar-field">
+              <label for="horizon-hours">Horizon (h)</label>
+              <input
+                id="horizon-hours"
+                name="horizonHours"
+                type="number"
+                min="1"
+                max="87600"
+                step="1"
+                value="8760"
+                required
+              >
+            </div>
+
+            <div class="bar-field">
+              <label for="iterations-input">Iterations</label>
+              <input
+                id="iterations-input"
+                name="iterations"
+                type="number"
+                min="1"
+                max="10000"
+                step="1"
+                value="1000"
+                required
+              >
+            </div>
+
+            <div class="bar-field">
+              <label for="seed-input">Seed (optional)</label>
+              <input
+                id="seed-input"
+                name="seed"
+                type="number"
+                min="0"
+                max="4294967295"
+                step="1"
+                placeholder="Auto (CSPRNG)"
+              >
+            </div>
+
+            <div class="bar-actions">
+              <button type="submit" id="run-sim-btn" class="btn btn-primary btn-run">Run Simulation</button>
+            </div>
+          </form>
+
+          <div class="bar-feedback">
+            <p id="status-banner" class="status-banner" role="status" aria-live="polite"></p>
+            <p id="error-banner" class="error-banner" role="alert" hidden></p>
+          </div>
+        </section>
+      </section>
+
+      <section
+        id="results-view"
+        class="view-panel"
+        role="tabpanel"
+        aria-labelledby="tab-results"
+        hidden
+      >
+        <div id="results-root" class="results-root"></div>
+      </section>
+    </main>
+
+    <aside
+      id="inspector-drawer"
+      class="inspector-drawer"
+      aria-label="Stage and Unit Inspector"
+      hidden
+    >
+      <div class="inspector-header">
+        <div>
+          <p id="inspector-kicker" class="inspector-kicker">Inspector</p>
+          <h2 id="inspector-title" class="inspector-title">Select a stage or unit</h2>
+        </div>
+        <button
+          type="button"
+          id="inspector-close-btn"
+          class="btn btn-icon"
+          aria-label="Close inspector drawer"
+        ></button>
+      </div>
+      <div id="inspector-body" class="inspector-body"></div>
+    </aside>
+  </div>
+
+  <dialog id="equipment-picker-dialog" class="picker-dialog" aria-labelledby="picker-title">
+    <div class="picker-header">
+      <div>
+        <h1 id="picker-title" class="picker-title">Add Process Stage</h1>
+        <p id="picker-subtitle" class="picker-subtitle">Choose an equipment type to insert into the P&amp;ID schematic.</p>
+      </div>
+      <button
+        type="button"
+        id="picker-close-btn"
+        class="btn btn-icon"
+        aria-label="Close equipment picker"
+      ></button>
+    </div>
+    <div id="picker-grid" class="picker-grid"></div>
+  </dialog>
+</body>
+</html>

@@ -1,8 +1,14 @@
-import type {
-  RedundancyMode,
-  SimulationConfig,
-  StageConfig,
-  UnitConfig,
+import {
+  FLOW_UNITS,
+  isEquipmentType,
+  type FailureDistribution,
+  type FlowUnit,
+  type PlannedMaintenanceConfig,
+  type RedundancyMode,
+  type RepairDistribution,
+  type SimulationConfig,
+  type StageConfig,
+  type UnitConfig,
 } from '../domain/index.js';
 import type { SeedProvider } from './ports.js';
 
@@ -15,6 +21,9 @@ const MIN_ITERATIONS = 1;
 const MAX_ITERATIONS = 10_000;
 
 const MAX_SEED = 4_294_967_295;
+const DEFAULT_FLOW_UNIT: FlowUnit = 'MMscfd';
+const MAX_RATE = 1_000_000_000;
+
 const MAX_STAGES = 20;
 const MAX_UNITS_PER_STAGE = 50;
 const MAX_TOTAL_UNITS = 100;
@@ -22,8 +31,18 @@ const MAX_LABEL_LENGTH = 100;
 
 const MIN_MTTF_HOURS = 1;
 const MAX_MTTF_HOURS = 1_000_000;
+const MIN_WEIBULL_BETA = 0.2;
+const MAX_WEIBULL_BETA = 20;
+const MIN_WEIBULL_ETA_HOURS = 1;
+const MAX_WEIBULL_ETA_HOURS = 1_000_000;
+
 const MIN_MTTR_HOURS = 0;
 const MAX_MTTR_HOURS = 100_000;
+
+const MIN_PM_INTERVAL_HOURS = 1;
+const MAX_PM_INTERVAL_HOURS = 87_600;
+const MIN_PM_START_OFFSET_HOURS = 0;
+const MAX_PM_START_OFFSET_HOURS = 87_600;
 
 export class ApplicationValidationError extends Error {
   readonly details: readonly string[];
@@ -39,8 +58,24 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function ownProp(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
 function isValidRedundancyMode(value: unknown): value is RedundancyMode {
   return value === 'series' || value === 'parallel' || value === 'k-out-of-n';
+}
+
+function isValidFlowUnit(value: unknown): value is FlowUnit {
+  return typeof value === 'string' && (FLOW_UNITS as readonly string[]).includes(value);
+}
+
+function isFiniteInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 }
 
 function validateLabel(
@@ -62,11 +97,159 @@ function validateLabel(
   return trimmed;
 }
 
+function validateFailureDistribution(
+  rawDist: unknown,
+  prefix: string,
+  errors: string[]
+): FailureDistribution | null {
+  if (!isPlainRecord(rawDist)) {
+    errors.push(`${prefix}.failureDist must be an object.`);
+    return null;
+  }
+
+  const distType = ownProp(rawDist, 'type');
+  if (distType === 'exponential') {
+    const rawMttf = ownProp(rawDist, 'mttfHours');
+    if (!isFiniteInRange(rawMttf, MIN_MTTF_HOURS, MAX_MTTF_HOURS)) {
+      errors.push(
+        `${prefix}.failureDist.mttfHours must be a finite number between ${String(MIN_MTTF_HOURS)} and ${String(MAX_MTTF_HOURS)}.`
+      );
+      return null;
+    }
+    return {
+      type: 'exponential',
+      mttfHours: normalizeZero(rawMttf),
+    };
+  }
+
+  if (distType === 'weibull') {
+    const rawBeta = ownProp(rawDist, 'beta');
+    const rawEta = ownProp(rawDist, 'etaHours');
+    const betaOk = isFiniteInRange(rawBeta, MIN_WEIBULL_BETA, MAX_WEIBULL_BETA);
+    const etaOk = isFiniteInRange(rawEta, MIN_WEIBULL_ETA_HOURS, MAX_WEIBULL_ETA_HOURS);
+
+    if (!betaOk) {
+      errors.push(
+        `${prefix}.failureDist.beta must be a finite number between ${String(MIN_WEIBULL_BETA)} and ${String(MAX_WEIBULL_BETA)}.`
+      );
+    }
+    if (!etaOk) {
+      errors.push(
+        `${prefix}.failureDist.etaHours must be a finite number between ${String(MIN_WEIBULL_ETA_HOURS)} and ${String(MAX_WEIBULL_ETA_HOURS)}.`
+      );
+    }
+    if (!betaOk || !etaOk) {
+      return null;
+    }
+    return {
+      type: 'weibull',
+      beta: normalizeZero(rawBeta),
+      etaHours: normalizeZero(rawEta),
+    };
+  }
+
+  errors.push(`${prefix}.failureDist.type must be 'exponential' or 'weibull'.`);
+  return null;
+}
+
+function validateRepairDistribution(
+  rawDist: unknown,
+  prefix: string,
+  errors: string[]
+): RepairDistribution | null {
+  if (!isPlainRecord(rawDist)) {
+    errors.push(`${prefix}.repairDist must be an object.`);
+    return null;
+  }
+
+  const distType = ownProp(rawDist, 'type');
+  if (distType !== 'exponential' && distType !== 'fixed') {
+    errors.push(`${prefix}.repairDist.type must be 'exponential' or 'fixed'.`);
+    return null;
+  }
+
+  const rawMttr = ownProp(rawDist, 'mttrHours');
+  if (!isFiniteInRange(rawMttr, MIN_MTTR_HOURS, MAX_MTTR_HOURS)) {
+    errors.push(
+      `${prefix}.repairDist.mttrHours must be a finite number between ${String(MIN_MTTR_HOURS)} and ${String(MAX_MTTR_HOURS)}.`
+    );
+    return null;
+  }
+
+  return {
+    type: distType,
+    mttrHours: normalizeZero(rawMttr),
+  };
+}
+
+function validatePlannedMaintenance(
+  rawPm: unknown,
+  prefix: string,
+  horizonHours: number,
+  errors: string[]
+): { readonly valid: boolean; readonly value: PlannedMaintenanceConfig | null } {
+  if (rawPm === undefined || rawPm === null) {
+    return { valid: true, value: null };
+  }
+
+  if (!isPlainRecord(rawPm)) {
+    errors.push(`${prefix}.pm must be null or an object.`);
+    return { valid: false, value: null };
+  }
+
+  const rawInterval = ownProp(rawPm, 'intervalHours');
+  const rawDuration = ownProp(rawPm, 'durationHours');
+  const rawStartOffset = ownProp(rawPm, 'startOffsetHours');
+
+  const intervalOk = isFiniteInRange(rawInterval, MIN_PM_INTERVAL_HOURS, MAX_PM_INTERVAL_HOURS);
+  if (!intervalOk) {
+    errors.push(
+      `${prefix}.pm.intervalHours must be a finite number between ${String(MIN_PM_INTERVAL_HOURS)} and ${String(MAX_PM_INTERVAL_HOURS)}.`
+    );
+  }
+
+  let durationOk = false;
+  if (typeof rawDuration !== 'number' || !Number.isFinite(rawDuration) || rawDuration <= 0) {
+    errors.push(`${prefix}.pm.durationHours must be a finite number > 0.`);
+  } else if (intervalOk && rawDuration >= rawInterval) {
+    errors.push(`${prefix}.pm.durationHours must be strictly less than pm.intervalHours.`);
+  } else if (horizonHours + rawDuration <= horizonHours) {
+    errors.push(`${prefix}.pm.durationHours is too small relative to horizonHours.`);
+  } else {
+    durationOk = true;
+  }
+
+  const startOffsetOk = isFiniteInRange(
+    rawStartOffset,
+    MIN_PM_START_OFFSET_HOURS,
+    MAX_PM_START_OFFSET_HOURS
+  );
+  if (!startOffsetOk) {
+    errors.push(
+      `${prefix}.pm.startOffsetHours must be a finite number between ${String(MIN_PM_START_OFFSET_HOURS)} and ${String(MAX_PM_START_OFFSET_HOURS)}.`
+    );
+  }
+
+  if (!intervalOk || !durationOk || !startOffsetOk) {
+    return { valid: false, value: null };
+  }
+
+  return {
+    valid: true,
+    value: {
+      intervalHours: normalizeZero(rawInterval),
+      durationHours: normalizeZero(rawDuration as number),
+      startOffsetHours: normalizeZero(rawStartOffset),
+    },
+  };
+}
+
 function validateUnit(
   rawUnit: unknown,
   stageIndex: number,
   unitIndex: number,
   unitIds: Set<string>,
+  horizonHours: number,
   errors: string[]
 ): UnitConfig | null {
   const prefix = `stages[${String(stageIndex)}].units[${String(unitIndex)}]`;
@@ -75,7 +258,7 @@ function validateUnit(
     return null;
   }
 
-  const id = validateLabel(rawUnit['id'], `${prefix}.id`, errors);
+  const id = validateLabel(ownProp(rawUnit, 'id'), `${prefix}.id`, errors);
   if (id !== null) {
     if (unitIds.has(id)) {
       errors.push(`${prefix}.id ("${id}") must be unique within the stage.`);
@@ -84,43 +267,51 @@ function validateUnit(
     }
   }
 
-  const name = validateLabel(rawUnit['name'], `${prefix}.name`, errors);
+  const name = validateLabel(ownProp(rawUnit, 'name'), `${prefix}.name`, errors);
 
-  const rawMttf = rawUnit['mttfHours'];
-  if (
-    typeof rawMttf !== 'number' ||
-    !Number.isFinite(rawMttf) ||
-    rawMttf < MIN_MTTF_HOURS ||
-    rawMttf > MAX_MTTF_HOURS
-  ) {
+  const rawEquipmentType = ownProp(rawUnit, 'equipmentType');
+  const equipmentTypeValid = isEquipmentType(rawEquipmentType);
+  if (!equipmentTypeValid) {
+    errors.push(`${prefix}.equipmentType must be a supported oil & gas equipment type.`);
+  }
+
+  const rawCapacity = ownProp(rawUnit, 'capacity');
+  const capacityValid =
+    typeof rawCapacity === 'number' &&
+    Number.isFinite(rawCapacity) &&
+    rawCapacity > 0 &&
+    rawCapacity <= MAX_RATE;
+  if (!capacityValid) {
     errors.push(
-      `${prefix}.mttfHours must be a finite number between ${String(MIN_MTTF_HOURS)} and ${String(MAX_MTTF_HOURS)}.`
+      `${prefix}.capacity must be a finite number > 0 and <= ${String(MAX_RATE)}.`
     );
   }
 
-  const rawMttr = rawUnit['mttrHours'];
-  if (
-    typeof rawMttr !== 'number' ||
-    !Number.isFinite(rawMttr) ||
-    rawMttr < MIN_MTTR_HOURS ||
-    rawMttr > MAX_MTTR_HOURS
-  ) {
-    errors.push(
-      `${prefix}.mttrHours must be a finite number between ${String(MIN_MTTR_HOURS)} and ${String(MAX_MTTR_HOURS)}.`
-    );
-  }
+  const failureDist = validateFailureDistribution(
+    ownProp(rawUnit, 'failureDist'),
+    prefix,
+    errors
+  );
+  const repairDist = validateRepairDistribution(
+    ownProp(rawUnit, 'repairDist'),
+    prefix,
+    errors
+  );
+  const pmResult = validatePlannedMaintenance(
+    ownProp(rawUnit, 'pm'),
+    prefix,
+    horizonHours,
+    errors
+  );
 
   if (
     id === null ||
     name === null ||
-    typeof rawMttf !== 'number' ||
-    !Number.isFinite(rawMttf) ||
-    rawMttf < MIN_MTTF_HOURS ||
-    rawMttf > MAX_MTTF_HOURS ||
-    typeof rawMttr !== 'number' ||
-    !Number.isFinite(rawMttr) ||
-    rawMttr < MIN_MTTR_HOURS ||
-    rawMttr > MAX_MTTR_HOURS
+    !equipmentTypeValid ||
+    !capacityValid ||
+    failureDist === null ||
+    repairDist === null ||
+    !pmResult.valid
   ) {
     return null;
   }
@@ -128,8 +319,11 @@ function validateUnit(
   return {
     id,
     name,
-    mttfHours: rawMttf,
-    mttrHours: rawMttr,
+    equipmentType: rawEquipmentType,
+    capacity: normalizeZero(rawCapacity),
+    failureDist,
+    repairDist,
+    pm: pmResult.value,
   };
 }
 
@@ -137,6 +331,7 @@ function validateStage(
   rawStage: unknown,
   stageIndex: number,
   stageIds: Set<string>,
+  horizonHours: number,
   errors: string[]
 ): { readonly stage: StageConfig | null; readonly unitCount: number } {
   const prefix = `stages[${String(stageIndex)}]`;
@@ -145,7 +340,7 @@ function validateStage(
     return { stage: null, unitCount: 0 };
   }
 
-  const id = validateLabel(rawStage['id'], `${prefix}.id`, errors);
+  const id = validateLabel(ownProp(rawStage, 'id'), `${prefix}.id`, errors);
   if (id !== null) {
     if (stageIds.has(id)) {
       errors.push(`${prefix}.id ("${id}") must be unique across stages.`);
@@ -154,15 +349,15 @@ function validateStage(
     }
   }
 
-  const name = validateLabel(rawStage['name'], `${prefix}.name`, errors);
+  const name = validateLabel(ownProp(rawStage, 'name'), `${prefix}.name`, errors);
 
-  const rawRedundancy = rawStage['redundancy'];
+  const rawRedundancy = ownProp(rawStage, 'redundancy');
   const redundancyValid = isValidRedundancyMode(rawRedundancy);
   if (!redundancyValid) {
     errors.push(`${prefix}.redundancy must be 'series', 'parallel', or 'k-out-of-n'.`);
   }
 
-  const rawUnits = rawStage['units'];
+  const rawUnits = ownProp(rawStage, 'units');
   let units: UnitConfig[] | null = null;
   let unitCount = 0;
 
@@ -175,7 +370,14 @@ function validateStage(
     const unitIds = new Set<string>();
     const validatedUnits: UnitConfig[] = [];
     for (let uIdx = 0; uIdx < rawUnits.length; uIdx += 1) {
-      const unit = validateUnit(rawUnits[uIdx], stageIndex, uIdx, unitIds, errors);
+      const unit = validateUnit(
+        rawUnits[uIdx],
+        stageIndex,
+        uIdx,
+        unitIds,
+        horizonHours,
+        errors
+      );
       if (unit !== null) {
         validatedUnits.push(unit);
       }
@@ -186,7 +388,7 @@ function validateStage(
   }
 
   let requiredUnits: number | null = null;
-  const rawRequiredUnits = rawStage['requiredUnits'];
+  const rawRequiredUnits = ownProp(rawStage, 'requiredUnits');
 
   if (redundancyValid) {
     if (rawRedundancy === 'series') {
@@ -228,7 +430,7 @@ function validateStage(
   }
 
   let degradedCredit = false;
-  const rawDegradedCredit = rawStage['degradedCredit'];
+  const rawDegradedCredit = ownProp(rawStage, 'degradedCredit');
   if (rawDegradedCredit !== undefined) {
     if (typeof rawDegradedCredit !== 'boolean') {
       errors.push(`${prefix}.degradedCredit must be a boolean.`);
@@ -278,24 +480,19 @@ export function validateSimulationInput(
   const errors: string[] = [];
 
   let horizonHours = DEFAULT_HORIZON_HOURS;
-  const rawHorizon = input['horizonHours'];
+  const rawHorizon = ownProp(input, 'horizonHours');
   if (rawHorizon !== undefined) {
-    if (
-      typeof rawHorizon !== 'number' ||
-      !Number.isFinite(rawHorizon) ||
-      rawHorizon < MIN_HORIZON_HOURS ||
-      rawHorizon > MAX_HORIZON_HOURS
-    ) {
+    if (!isFiniteInRange(rawHorizon, MIN_HORIZON_HOURS, MAX_HORIZON_HOURS)) {
       errors.push(
         `horizonHours must be a finite number between ${String(MIN_HORIZON_HOURS)} and ${String(MAX_HORIZON_HOURS)}.`
       );
     } else {
-      horizonHours = rawHorizon;
+      horizonHours = normalizeZero(rawHorizon);
     }
   }
 
   let iterations = DEFAULT_ITERATIONS;
-  const rawIterations = input['iterations'];
+  const rawIterations = ownProp(input, 'iterations');
   if (rawIterations !== undefined) {
     if (
       typeof rawIterations !== 'number' ||
@@ -312,8 +509,8 @@ export function validateSimulationInput(
   }
 
   let explicitSeed: number | undefined;
-  const rawSeed = input['seed'];
-  if (rawSeed !== undefined) {
+  const rawSeed = ownProp(input, 'seed');
+  if (rawSeed !== undefined && rawSeed !== null) {
     if (
       typeof rawSeed !== 'number' ||
       !Number.isInteger(rawSeed) ||
@@ -326,7 +523,34 @@ export function validateSimulationInput(
     }
   }
 
-  const rawStages = input['stages'];
+  let flowUnit: FlowUnit = DEFAULT_FLOW_UNIT;
+  const rawFlowUnit = ownProp(input, 'flowUnit');
+  if (rawFlowUnit !== undefined) {
+    if (!isValidFlowUnit(rawFlowUnit)) {
+      errors.push(`flowUnit must be one of ${FLOW_UNITS.join(', ')}.`);
+    } else {
+      flowUnit = rawFlowUnit;
+    }
+  }
+
+  let plantDesignRate: number | null = null;
+  const rawPlantDesignRate = ownProp(input, 'plantDesignRate');
+  if (rawPlantDesignRate !== undefined && rawPlantDesignRate !== null) {
+    if (
+      typeof rawPlantDesignRate !== 'number' ||
+      !Number.isFinite(rawPlantDesignRate) ||
+      rawPlantDesignRate <= 0 ||
+      rawPlantDesignRate > MAX_RATE
+    ) {
+      errors.push(
+        `plantDesignRate must be null or a finite number > 0 and <= ${String(MAX_RATE)}.`
+      );
+    } else {
+      plantDesignRate = normalizeZero(rawPlantDesignRate);
+    }
+  }
+
+  const rawStages = ownProp(input, 'stages');
   const validatedStages: StageConfig[] = [];
   if (!Array.isArray(rawStages) || rawStages.length < 1 || rawStages.length > MAX_STAGES) {
     errors.push(`stages must be an array with 1 to ${String(MAX_STAGES)} stages.`);
@@ -335,7 +559,13 @@ export function validateSimulationInput(
     let totalUnits = 0;
 
     for (let sIdx = 0; sIdx < rawStages.length; sIdx += 1) {
-      const { stage, unitCount } = validateStage(rawStages[sIdx], sIdx, stageIds, errors);
+      const { stage, unitCount } = validateStage(
+        rawStages[sIdx],
+        sIdx,
+        stageIds,
+        horizonHours,
+        errors
+      );
       totalUnits += unitCount;
       if (stage !== null) {
         validatedStages.push(stage);
@@ -361,7 +591,9 @@ export function validateSimulationInput(
   return {
     horizonHours,
     iterations,
-    seed: resolvedSeed === 0 ? 0 : resolvedSeed,
+    seed: normalizeZero(resolvedSeed),
+    flowUnit,
+    plantDesignRate,
     stages: validatedStages,
   };
 }

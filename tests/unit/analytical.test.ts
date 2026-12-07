@@ -4,31 +4,41 @@ import {
   calculateStageAnalyticalAvailability,
   calculateUnitAnalyticalAvailability,
 } from '../../src/domain/analytical.js';
+import { getImpliedMttfHours } from '../../src/domain/prng.js';
 import {
   DomainValidationError,
   type StageConfig,
   type UnitConfig,
 } from '../../src/domain/types.js';
 
+function makeUnit(
+  id: string,
+  name: string,
+  mttfHours: number,
+  mttrHours: number,
+  overrides: Partial<UnitConfig> = {}
+): UnitConfig {
+  return {
+    id,
+    name,
+    equipmentType: 'compressor',
+    capacity: 60,
+    failureDist: { type: 'exponential', mttfHours },
+    repairDist: { type: 'exponential', mttrHours },
+    pm: null,
+    ...overrides,
+  };
+}
+
 describe('Analytical RBD availability', () => {
   it('computes single unit steady-state availability as MTTF / (MTTF + MTTR)', () => {
-    const unit: UnitConfig = {
-      id: 'u-1',
-      name: 'Pump A',
-      mttfHours: 900,
-      mttrHours: 100,
-    };
+    const unit = makeUnit('u-1', 'Pump A', 900, 100, { equipmentType: 'pump' });
 
     expect(calculateUnitAnalyticalAvailability(unit)).toBeCloseTo(0.9, 12);
   });
 
   it('returns 1.0 for a zero-MTTR unit', () => {
-    const unit: UnitConfig = {
-      id: 'u-zero',
-      name: 'Ideal Valve',
-      mttfHours: 500,
-      mttrHours: 0,
-    };
+    const unit = makeUnit('u-zero', 'Ideal Valve', 500, 0, { equipmentType: 'valve' });
 
     expect(calculateUnitAnalyticalAvailability(unit)).toBe(1);
   });
@@ -41,8 +51,8 @@ describe('Analytical RBD availability', () => {
       requiredUnits: 2,
       degradedCredit: false,
       units: [
-        { id: 'u-1', name: 'Unit 1', mttfHours: 900, mttrHours: 100 }, // 0.9
-        { id: 'u-2', name: 'Unit 2', mttfHours: 800, mttrHours: 200 }, // 0.8
+        makeUnit('u-1', 'Unit 1', 900, 100), // 0.9
+        makeUnit('u-2', 'Unit 2', 800, 200), // 0.8
       ],
     };
 
@@ -57,8 +67,8 @@ describe('Analytical RBD availability', () => {
       requiredUnits: 1,
       degradedCredit: false,
       units: [
-        { id: 'u-1', name: 'Unit 1', mttfHours: 900, mttrHours: 100 }, // 0.9
-        { id: 'u-2', name: 'Unit 2', mttfHours: 800, mttrHours: 200 }, // 0.8
+        makeUnit('u-1', 'Unit 1', 900, 100), // 0.9
+        makeUnit('u-2', 'Unit 2', 800, 200), // 0.8
       ],
     };
 
@@ -75,9 +85,9 @@ describe('Analytical RBD availability', () => {
       requiredUnits: 2,
       degradedCredit: false,
       units: [
-        { id: 'u-1', name: 'Unit 1', mttfHours: 900, mttrHours: 100 },
-        { id: 'u-2', name: 'Unit 2', mttfHours: 900, mttrHours: 100 },
-        { id: 'u-3', name: 'Unit 3', mttfHours: 900, mttrHours: 100 },
+        makeUnit('u-1', 'Unit 1', 900, 100),
+        makeUnit('u-2', 'Unit 2', 900, 100),
+        makeUnit('u-3', 'Unit 3', 900, 100),
       ],
     };
 
@@ -96,9 +106,9 @@ describe('Analytical RBD availability', () => {
       requiredUnits: 2,
       degradedCredit: false,
       units: [
-        { id: 'u-1', name: 'Unit 1', mttfHours: 900, mttrHours: 100 },
-        { id: 'u-2', name: 'Unit 2', mttfHours: 800, mttrHours: 200 },
-        { id: 'u-3', name: 'Unit 3', mttfHours: 300, mttrHours: 100 },
+        makeUnit('u-1', 'Unit 1', 900, 100),
+        makeUnit('u-2', 'Unit 2', 800, 200),
+        makeUnit('u-3', 'Unit 3', 300, 100),
       ],
     };
 
@@ -119,7 +129,7 @@ describe('Analytical RBD availability', () => {
         redundancy: 'series',
         requiredUnits: 1,
         degradedCredit: false,
-        units: [{ id: 'u-1', name: 'U1', mttfHours: 950, mttrHours: 50 }], // 0.95
+        units: [makeUnit('u-1', 'U1', 950, 50)], // 0.95
       },
       {
         id: 's-2',
@@ -128,8 +138,8 @@ describe('Analytical RBD availability', () => {
         requiredUnits: 1,
         degradedCredit: false,
         units: [
-          { id: 'u-2a', name: 'U2A', mttfHours: 900, mttrHours: 100 }, // 0.9
-          { id: 'u-2b', name: 'U2B', mttfHours: 900, mttrHours: 100 }, // 0.9 -> stage 0.99
+          makeUnit('u-2a', 'U2A', 900, 100), // 0.9
+          makeUnit('u-2b', 'U2B', 900, 100), // 0.9 -> stage 0.99
         ],
       },
       {
@@ -139,9 +149,9 @@ describe('Analytical RBD availability', () => {
         requiredUnits: 2,
         degradedCredit: false,
         units: [
-          { id: 'u-3a', name: 'U3A', mttfHours: 800, mttrHours: 200 }, // 0.8
-          { id: 'u-3b', name: 'U3B', mttfHours: 800, mttrHours: 200 },
-          { id: 'u-3c', name: 'U3C', mttfHours: 800, mttrHours: 200 },
+          makeUnit('u-3a', 'U3A', 800, 200), // 0.8
+          makeUnit('u-3b', 'U3B', 800, 200),
+          makeUnit('u-3c', 'U3C', 800, 200),
         ],
       },
     ];
@@ -152,26 +162,55 @@ describe('Analytical RBD availability', () => {
     expect(calculateAnalyticalAvailability(stages)).toBeCloseTo(s1 * s2 * s3, 12);
   });
 
-  it('throws DomainValidationError on invalid unit MTTF or MTTR', () => {
+  it('computes Weibull unit intrinsic analytical availability using implied MTTF independent of PM and repair distribution type', () => {
+    const weibullExp = makeUnit('u-w1', 'Weibull Exp Repair', 1, 24, {
+      failureDist: { type: 'weibull', beta: 2.5, etaHours: 2200 },
+      repairDist: { type: 'exponential', mttrHours: 24 },
+      pm: { intervalHours: 1000, durationHours: 12, startOffsetHours: 500 },
+    });
+    const weibullFixed = makeUnit('u-w2', 'Weibull Fixed Repair', 1, 24, {
+      failureDist: { type: 'weibull', beta: 2.5, etaHours: 2200 },
+      repairDist: { type: 'fixed', mttrHours: 24 },
+      pm: null,
+    });
+
+    const impliedMttf = getImpliedMttfHours(weibullExp.failureDist);
+    const expected = impliedMttf / (impliedMttf + 24);
+
+    expect(calculateUnitAnalyticalAvailability(weibullExp)).toBeCloseTo(expected, 12);
+    expect(calculateUnitAnalyticalAvailability(weibullFixed)).toBeCloseTo(expected, 12);
+  });
+
+  it('throws DomainValidationError on invalid unit failure or repair distribution parameters', () => {
     for (const mttfHours of [0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() =>
-        calculateUnitAnalyticalAvailability({
-          id: 'u-bad',
-          name: 'Bad Unit',
-          mttfHours,
-          mttrHours: 10,
-        })
+        calculateUnitAnalyticalAvailability(makeUnit('u-bad', 'Bad Unit', mttfHours, 10))
+      ).toThrow(DomainValidationError);
+    }
+
+    for (const badBeta of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        calculateUnitAnalyticalAvailability(
+          makeUnit('u-bad-w', 'Bad Weibull', 100, 10, {
+            failureDist: { type: 'weibull', beta: badBeta, etaHours: 1000 },
+          })
+        )
+      ).toThrow(DomainValidationError);
+    }
+
+    for (const badEta of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        calculateUnitAnalyticalAvailability(
+          makeUnit('u-bad-eta', 'Bad Eta', 100, 10, {
+            failureDist: { type: 'weibull', beta: 2, etaHours: badEta },
+          })
+        )
       ).toThrow(DomainValidationError);
     }
 
     for (const mttrHours of [-1, -0.001, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() =>
-        calculateUnitAnalyticalAvailability({
-          id: 'u-bad',
-          name: 'Bad Unit',
-          mttfHours: 100,
-          mttrHours,
-        })
+        calculateUnitAnalyticalAvailability(makeUnit('u-bad-r', 'Bad Repair', 100, mttrHours))
       ).toThrow(DomainValidationError);
     }
   });
@@ -198,12 +237,43 @@ describe('Analytical RBD availability', () => {
           redundancy: 'k-out-of-n',
           requiredUnits,
           degradedCredit: false,
-          units: [
-            { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 10 },
-            { id: 'u-2', name: 'U2', mttfHours: 100, mttrHours: 10 },
-          ],
+          units: [makeUnit('u-1', 'U1', 100, 10), makeUnit('u-2', 'U2', 100, 10)],
         })
       ).toThrow(DomainValidationError);
     }
+  });
+
+  it('computes stage availability identically for Weibull beta=1 and equivalent exponential MTTF', () => {
+    const expStage: StageConfig = {
+      id: 's-exp',
+      name: 'Exp Stage',
+      redundancy: 'parallel',
+      requiredUnits: 1,
+      degradedCredit: false,
+      units: [
+        makeUnit('u-1', 'U1', 1800, 24),
+        makeUnit('u-2', 'U2', 2400, 20),
+      ],
+    };
+    const weibullStage: StageConfig = {
+      id: 's-weibull',
+      name: 'Weibull Stage',
+      redundancy: 'parallel',
+      requiredUnits: 1,
+      degradedCredit: false,
+      units: [
+        makeUnit('u-1', 'U1', 1800, 24, {
+          failureDist: { type: 'weibull', beta: 1, etaHours: 1800 },
+        }),
+        makeUnit('u-2', 'U2', 2400, 20, {
+          failureDist: { type: 'weibull', beta: 1, etaHours: 2400 },
+        }),
+      ],
+    };
+
+    expect(calculateStageAnalyticalAvailability(weibullStage)).toBeCloseTo(
+      calculateStageAnalyticalAvailability(expStage),
+      12
+    );
   });
 });

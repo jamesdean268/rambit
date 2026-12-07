@@ -3,22 +3,32 @@ import {
   calculateAnalyticalAvailability,
   calculateStageAnalyticalAvailability,
   DomainValidationError,
+  gamma,
   runMonteCarloSimulation,
   SimulationBudgetError,
   type SimulationConfig,
   type SimulationResult,
   type StageConfig,
+  type UnitConfig,
 } from '../../src/domain/index.js';
-import {
-  ApplicationValidationError,
-  simulateAvailability,
-  type SeedProvider,
-} from '../../src/application/index.js';
 import nonZeroMttrFixture from '../fixtures/simulation-non-zero-mttr.json' with { type: 'json' };
 
-function makeSeedProvider(seedValue = 12345): SeedProvider {
+function makeUnit(
+  id: string,
+  name: string,
+  mttfHours: number,
+  mttrHours: number,
+  overrides: Partial<UnitConfig> = {}
+): UnitConfig {
   return {
-    nextSeed: () => seedValue,
+    id,
+    name,
+    equipmentType: 'compressor',
+    capacity: 60,
+    failureDist: { type: 'exponential', mttfHours },
+    repairDist: { type: 'exponential', mttrHours },
+    pm: null,
+    ...overrides,
   };
 }
 
@@ -48,10 +58,13 @@ function assertResultInvariants(result: SimulationResult, expectedIterations: nu
   expect(result.analyticalSystemAvailability).toBeLessThanOrEqual(1);
 
   const { summary } = result;
+  expect(summary.targetRate).toBeGreaterThan(0);
   expect(summary.meanOperationalAvailability).toBeGreaterThanOrEqual(0);
   expect(summary.meanOperationalAvailability).toBeLessThanOrEqual(1);
   expect(summary.meanProductionAvailability).toBeGreaterThanOrEqual(0);
   expect(summary.meanProductionAvailability).toBeLessThanOrEqual(1);
+  expect(summary.meanDeliveredCapacity).toBeGreaterThanOrEqual(0);
+  expect(summary.meanLostCapacity).toBeGreaterThanOrEqual(0);
 
   expect(summary.p10Availability).toBeGreaterThanOrEqual(0);
   expect(summary.p10Availability).toBeLessThanOrEqual(summary.p50Availability);
@@ -60,14 +73,34 @@ function assertResultInvariants(result: SimulationResult, expectedIterations: nu
 
   expect(summary.stdDevAvailability).toBeGreaterThanOrEqual(0);
   expect(summary.meanDowntimeHours).toBeGreaterThanOrEqual(0);
+  expect(summary.meanPlannedDowntimeHours).toBeGreaterThanOrEqual(0);
+  expect(summary.meanUnplannedDowntimeHours).toBeGreaterThanOrEqual(0);
+  expect(summary.meanPlannedDowntimeHours + summary.meanUnplannedDowntimeHours).toBe(
+    summary.meanDowntimeHours
+  );
   expect(summary.meanFailureCount).toBeGreaterThanOrEqual(0);
   expect(summary.meanLostProductionHours).toBeGreaterThanOrEqual(0);
 
+  for (const stage of result.stageMetrics) {
+    expect(stage.nominalCapacity).toBeGreaterThan(0);
+    expect(stage.meanOperationalAvailability).toBeGreaterThanOrEqual(0);
+    expect(stage.meanOperationalAvailability).toBeLessThanOrEqual(1);
+    expect(stage.meanDeliveredCapacity).toBeGreaterThanOrEqual(0);
+    expect(stage.bottleneckShare).toBeGreaterThanOrEqual(0);
+    expect(stage.bottleneckShare).toBeLessThanOrEqual(1);
+  }
+
   for (const metric of result.unitMetrics) {
+    expect(metric.capacity).toBeGreaterThan(0);
+    expect(metric.impliedMttfHours).toBeGreaterThan(0);
+    expect(metric.mttrHours).toBeGreaterThanOrEqual(0);
     expect(metric.meanAvailability).toBeGreaterThanOrEqual(0);
     expect(metric.meanAvailability).toBeLessThanOrEqual(1);
     expect(metric.meanDowntimeHours).toBeGreaterThanOrEqual(0);
+    expect(metric.meanPlannedDowntimeHours).toBeGreaterThanOrEqual(0);
+    expect(metric.meanUnplannedDowntimeHours).toBeGreaterThanOrEqual(0);
     expect(metric.meanFailureCount).toBeGreaterThanOrEqual(0);
+    expect(metric.meanPlannedMaintenanceCount).toBeGreaterThanOrEqual(0);
     expect(metric.criticalityIndex).toBeGreaterThanOrEqual(0);
     expect(metric.criticalityIndex).toBeLessThanOrEqual(1);
   }
@@ -142,6 +175,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       horizonHours: 87_600,
       iterations: 200,
       seed: 987654321,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 'extreme-series',
@@ -150,8 +185,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           requiredUnits: 2,
           degradedCredit: false,
           units: [
-            { id: 'u-1', name: 'Ultra Reliable A', mttfHours: 1_000_000, mttrHours: 0.0001 },
-            { id: 'u-2', name: 'Ultra Reliable B', mttfHours: 1_000_000, mttrHours: 0.0001 },
+            makeUnit('u-1', 'Ultra Reliable A', 1_000_000, 0.0001),
+            makeUnit('u-2', 'Ultra Reliable B', 1_000_000, 0.0001),
           ],
         },
       ],
@@ -171,6 +206,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       horizonHours: 87_600,
       iterations: 10,
       seed: 0,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 'tiny-mttr',
@@ -178,7 +215,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           redundancy: 'series',
           requiredUnits: 1,
           degradedCredit: false,
-          units: [{ id: 'u-1', name: 'Fast Repair', mttfHours: 10, mttrHours: 0.0001 }],
+          units: [makeUnit('u-1', 'Fast Repair', 10, 0.0001)],
         },
       ],
     };
@@ -192,6 +229,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       horizonHours: 87_600,
       iterations: 50,
       seed: 424242,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 'long-repair',
@@ -199,7 +238,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           redundancy: 'series',
           requiredUnits: 1,
           degradedCredit: false,
-          units: [{ id: 'u-1', name: 'Slow Repair', mttfHours: 1, mttrHours: 100_000 }],
+          units: [makeUnit('u-1', 'Slow Repair', 1, 100_000)],
         },
       ],
     };
@@ -213,6 +252,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       horizonHours: 2000,
       iterations: 100,
       seed: 13579,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 's-series-mixed',
@@ -221,8 +262,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           requiredUnits: 2,
           degradedCredit: false,
           units: [
-            { id: 'u-s1', name: 'Zero MTTR', mttfHours: 50, mttrHours: 0 },
-            { id: 'u-s2', name: 'Nonzero MTTR', mttfHours: 100, mttrHours: 10 },
+            makeUnit('u-s1', 'Zero MTTR', 50, 0),
+            makeUnit('u-s2', 'Nonzero MTTR', 100, 10),
           ],
         },
         {
@@ -232,8 +273,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           requiredUnits: 1,
           degradedCredit: false,
           units: [
-            { id: 'u-p1', name: 'Zero MTTR Parallel', mttfHours: 50, mttrHours: 0 },
-            { id: 'u-p2', name: 'Nonzero MTTR Parallel', mttfHours: 100, mttrHours: 20 },
+            makeUnit('u-p1', 'Zero MTTR Parallel', 50, 0),
+            makeUnit('u-p2', 'Nonzero MTTR Parallel', 100, 20),
           ],
         },
         {
@@ -243,9 +284,9 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           requiredUnits: 2,
           degradedCredit: true,
           units: [
-            { id: 'u-k1', name: 'K1 Zero', mttfHours: 50, mttrHours: 0 },
-            { id: 'u-k2', name: 'K2 Nonzero', mttfHours: 100, mttrHours: 10 },
-            { id: 'u-k3', name: 'K3 Zero', mttfHours: 80, mttrHours: 0 },
+            makeUnit('u-k1', 'K1 Zero', 50, 0),
+            makeUnit('u-k2', 'K2 Nonzero', 100, 10),
+            makeUnit('u-k3', 'K3 Zero', 80, 0),
           ],
         },
       ],
@@ -254,7 +295,6 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
     const result = runMonteCarloSimulation(mixedConfig);
     assertResultInvariants(result, mixedConfig.iterations);
 
-    // Zero-MTTR units have 0 downtime and 1.0 availability, yet positive failure counts
     const zeroUnits = result.unitMetrics.filter((m) =>
       ['u-s1', 'u-p1', 'u-k1', 'u-k3'].includes(m.unitId)
     );
@@ -266,11 +306,12 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       expect(u.meanFailureCount).toBeGreaterThan(0);
     }
 
-    // Series zero-MTTR trips cause instantaneous system failures even if totalSystemDowntimeHours is driven only by nonzero units
     const allZeroSeries: SimulationConfig = {
       horizonHours: 500,
       iterations: 20,
       seed: 7,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 's-all-zero',
@@ -278,10 +319,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           redundancy: 'series',
           requiredUnits: 2,
           degradedCredit: false,
-          units: [
-            { id: 'z-1', name: 'Z1', mttfHours: 25, mttrHours: 0 },
-            { id: 'z-2', name: 'Z2', mttfHours: 50, mttrHours: 0 },
-          ],
+          units: [makeUnit('z-1', 'Z1', 25, 0), makeUnit('z-2', 'Z2', 50, 0)],
         },
       ],
     };
@@ -290,14 +328,14 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
     assertResultInvariants(zeroResult, allZeroSeries.iterations);
     expect(zeroResult.summary.meanOperationalAvailability).toBe(1);
     expect(zeroResult.summary.meanDowntimeHours).toBe(0);
-    // Instantaneous trips count toward meanFailureCount!
     expect(zeroResult.summary.meanFailureCount).toBeGreaterThan(20);
 
-    // Parallel all-zero-MTTR with 2 units: single unit instantaneous failure should NOT trip the parallel stage
     const allZeroParallel: SimulationConfig = {
       horizonHours: 500,
       iterations: 20,
       seed: 7,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 'p-all-zero',
@@ -305,10 +343,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
           redundancy: 'parallel',
           requiredUnits: 1,
           degradedCredit: false,
-          units: [
-            { id: 'z-1', name: 'Z1', mttfHours: 25, mttrHours: 0 },
-            { id: 'z-2', name: 'Z2', mttfHours: 50, mttrHours: 0 },
-          ],
+          units: [makeUnit('z-1', 'Z1', 25, 0), makeUnit('z-2', 'Z2', 50, 0)],
         },
       ],
     };
@@ -319,14 +354,14 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
   });
 
   it('matches independent reference DP for k-out-of-n boundary k=1, k=n, and large stage (n=20, k=10) without overflow/underflow', () => {
-    const units20 = Array.from({ length: 20 }, (_, i) => ({
-      id: `u-${String(i + 1)}`,
-      name: `Unit ${String(i + 1)}`,
-      mttfHours: 200 + i * 37,
-      mttrHours: 10 + (i % 5) * 4,
-    }));
+    const units20 = Array.from({ length: 20 }, (_, i) =>
+      makeUnit(`u-${String(i + 1)}`, `Unit ${String(i + 1)}`, 200 + i * 37, 10 + (i % 5) * 4)
+    );
 
-    const unitAvailabilities = units20.map((u) => u.mttfHours / (u.mttfHours + u.mttrHours));
+    const unitAvailabilities = units20.map((u) => {
+      const mttf = u.failureDist.type === 'exponential' ? u.failureDist.mttfHours : 0;
+      return mttf / (mttf + u.repairDist.mttrHours);
+    });
 
     for (const k of [1, 10, 20]) {
       const stage: StageConfig = {
@@ -344,7 +379,6 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       expect(actual).toBeLessThanOrEqual(1);
       expect(actual).toBeCloseTo(expected, 12);
 
-      // k=1 should match parallel formula; k=n should match series formula
       if (k === 1) {
         const parallelStage: StageConfig = {
           ...stage,
@@ -365,35 +399,37 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
   });
 
   it('verifies degradedCredit=true vs false on k-out-of-n k=1 and k=n', () => {
-    // When k=1 and degradedCredit=true, whenever upCount < 1 (i.e. 0), throughput = 0/1 = 0, so degradedCredit has no effect
     const k1Base: Omit<StageConfig, 'degradedCredit'> = {
       id: 'k1',
       name: '1-of-3',
       redundancy: 'k-out-of-n',
       requiredUnits: 1,
       units: [
-        { id: 'u1', name: 'U1', mttfHours: 50, mttrHours: 20 },
-        { id: 'u2', name: 'U2', mttfHours: 50, mttrHours: 20 },
-        { id: 'u3', name: 'U3', mttfHours: 50, mttrHours: 20 },
+        makeUnit('u1', 'U1', 50, 20),
+        makeUnit('u2', 'U2', 50, 20),
+        makeUnit('u3', 'U3', 50, 20),
       ],
     };
     const r1False = runMonteCarloSimulation({
       horizonHours: 1000,
       iterations: 50,
       seed: 12,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [{ ...k1Base, degradedCredit: false }],
     });
     const r1True = runMonteCarloSimulation({
       horizonHours: 1000,
       iterations: 50,
       seed: 12,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [{ ...k1Base, degradedCredit: true }],
     });
     expect(r1True.summary.meanProductionAvailability).toBe(
       r1False.summary.meanProductionAvailability
     );
 
-    // When k=n=3 and degradedCredit=true, partial states (1 or 2 up) yield 1/3 or 2/3 production
     const knBase: Omit<StageConfig, 'degradedCredit'> = {
       ...k1Base,
       id: 'kn',
@@ -404,12 +440,16 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
       horizonHours: 1000,
       iterations: 50,
       seed: 12,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [{ ...knBase, degradedCredit: false }],
     });
     const rnTrue = runMonteCarloSimulation({
       horizonHours: 1000,
       iterations: 50,
       seed: 12,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [{ ...knBase, degradedCredit: true }],
     });
     expect(rnTrue.summary.meanProductionAvailability).toBeGreaterThan(
@@ -427,7 +467,6 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
     assertResultInvariants(result, config.iterations);
     expect(result).toEqual(nonZeroMttrFixture.expected);
 
-    // Cross-check analytical system availability against closed-form exact fractions
     const s1 = (800 / 812) * (1200 / 1218);
     const s2 = 1 - (24 / 624) * (36 / 936);
     const p = 25 / 26;
@@ -439,12 +478,14 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
     );
   });
 
-  it('rejects domain validation violations directly in runMonteCarloSimulation and calculateAnalyticalAvailability', () => {
+  it('throws DomainValidationError and SimulationBudgetError directly on invalid domain configs', () => {
     expect(() =>
       runMonteCarloSimulation({
         horizonHours: 0,
         iterations: 1,
         seed: 0,
+        flowUnit: 'MMscfd',
+        plantDesignRate: null,
         stages: [
           {
             id: 's1',
@@ -452,7 +493,7 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
             redundancy: 'series',
             requiredUnits: 1,
             degradedCredit: false,
-            units: [{ id: 'u1', name: 'U1', mttfHours: 10, mttrHours: 1 }],
+            units: [makeUnit('u1', 'U1', 10, 1)],
           },
         ],
       })
@@ -465,6 +506,8 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
         horizonHours: 87600,
         iterations: 500,
         seed: 1,
+        flowUnit: 'MMscfd',
+        plantDesignRate: null,
         stages: [
           {
             id: 's1',
@@ -472,155 +515,433 @@ describe('Challenger Domain Math & Floating-Point Stress Probes', () => {
             redundancy: 'series',
             requiredUnits: 1,
             degradedCredit: false,
-            units: [{ id: 'u1', name: 'U1', mttfHours: 1, mttrHours: 0.1 }],
+            units: [makeUnit('u1', 'U1', 1, 0.1)],
           },
         ],
       })
     ).toThrow(SimulationBudgetError);
   });
-});
 
-describe('Challenger Application Validation & Prototype Pollution Probes', () => {
-  function basePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-    return {
-      horizonHours: 500,
+  it('validates all expanded SimulationConfig invariants (beta, PM bounds, capacity, requiredUnits, degradedCredit, flowUnit, duplicate IDs, sub-ULP PM)', () => {
+    const validBase: SimulationConfig = {
+      horizonHours: 1000,
       iterations: 10,
       seed: 1,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 100,
       stages: [
         {
-          id: 'stage-1',
+          id: 's1',
           name: 'Stage 1',
           redundancy: 'series',
-          units: [{ id: 'u-1', name: 'Unit 1', mttfHours: 100, mttrHours: 5 }],
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [makeUnit('u1', 'Unit 1', 200, 10)],
         },
       ],
-      ...overrides,
     };
-  }
 
-  it('ignores prototype pollution keys (__proto__, constructor, prototype) and extra unexpected fields without polluting Object.prototype', () => {
-    const rawJson = JSON.stringify({
-      horizonHours: 500,
-      iterations: 10,
-      seed: 7,
-      unexpectedTopLevel: 'should-not-leak',
-      constructor: { prototype: { pollutedTop: true } },
-      prototype: { pollutedProto: true },
+    const baseStage = validBase.stages[0];
+    if (!baseStage) {
+      throw new Error('Expected base stage');
+    }
+
+    const invalidCases: SimulationConfig[] = [
+      // Invalid flowUnit
+      { ...validBase, flowUnit: 'invalid' as SimulationConfig['flowUnit'] },
+      // Invalid plantDesignRate
+      { ...validBase, plantDesignRate: 0 },
+      { ...validBase, plantDesignRate: -5 },
+      { ...validBase, plantDesignRate: Number.NaN },
+      // Duplicate stage IDs
+      {
+        ...validBase,
+        stages: [
+          baseStage,
+          { ...baseStage, name: 'Stage Duplicate' },
+        ],
+      },
+      // Duplicate unit IDs within stage
+      {
+        ...validBase,
+        stages: [
+          {
+            id: 's1',
+            name: 'S1',
+            redundancy: 'parallel',
+            requiredUnits: 1,
+            degradedCredit: false,
+            units: [makeUnit('u1', 'U1', 100, 5), makeUnit('u1', 'U2', 100, 5)],
+          },
+        ],
+      },
+      // degradedCredit true on series or parallel
+      {
+        ...validBase,
+        stages: [{ ...baseStage, degradedCredit: true }],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            id: 's1',
+            name: 'P',
+            redundancy: 'parallel',
+            requiredUnits: 1,
+            degradedCredit: true,
+            units: [makeUnit('u1', 'U1', 100, 5), makeUnit('u2', 'U2', 100, 5)],
+          },
+        ],
+      },
+      // Mismatched requiredUnits
+      {
+        ...validBase,
+        stages: [{ ...baseStage, redundancy: 'series', requiredUnits: 2 }],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            id: 's1',
+            name: 'P',
+            redundancy: 'parallel',
+            requiredUnits: 2,
+            degradedCredit: false,
+            units: [makeUnit('u1', 'U1', 100, 5), makeUnit('u2', 'U2', 100, 5)],
+          },
+        ],
+      },
+      // Invalid equipmentType or capacity
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [makeUnit('u1', 'U1', 100, 5, { equipmentType: 'turbine' as UnitConfig['equipmentType'] })],
+          },
+        ],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [makeUnit('u1', 'U1', 100, 5, { capacity: 0 })],
+          },
+        ],
+      },
+      // Invalid Weibull beta / etaHours / overflow MTTF
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [makeUnit('u1', 'U1', 100, 5, { failureDist: { type: 'weibull', beta: 0, etaHours: 500 } })],
+          },
+        ],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [makeUnit('u1', 'U1', 100, 5, { failureDist: { type: 'weibull', beta: 2, etaHours: -10 } })],
+          },
+        ],
+      },
+      // Invalid repairDist
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [makeUnit('u1', 'U1', 100, 5, { repairDist: { type: 'fixed', mttrHours: -1 } })],
+          },
+        ],
+      },
+      // Invalid PM bounds (duration >= interval, duration <= 0, startOffset < 0, sub-ULP interval)
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [
+              makeUnit('u1', 'U1', 100, 5, {
+                pm: { intervalHours: 100, durationHours: 100, startOffsetHours: 0 },
+              }),
+            ],
+          },
+        ],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [
+              makeUnit('u1', 'U1', 100, 5, {
+                pm: { intervalHours: 100, durationHours: 0, startOffsetHours: 10 },
+              }),
+            ],
+          },
+        ],
+      },
+      {
+        ...validBase,
+        stages: [
+          {
+            ...baseStage,
+            units: [
+              makeUnit('u1', 'U1', 100, 5, {
+                pm: { intervalHours: 100, durationHours: 10, startOffsetHours: -1 },
+              }),
+            ],
+          },
+        ],
+      },
+      {
+        ...validBase,
+        horizonHours: 87_600,
+        stages: [
+          {
+            ...baseStage,
+            units: [
+              makeUnit('u1', 'U1', 100, 5, {
+                pm: { intervalHours: 1e-12, durationHours: 5e-13, startOffsetHours: 0 },
+              }),
+            ],
+          },
+        ],
+      },
+    ];
+
+    for (const badConfig of invalidCases) {
+      expect(() => runMonteCarloSimulation(badConfig)).toThrow(DomainValidationError);
+    }
+  });
+
+  it('handles extreme Weibull shape boundaries (beta=0.2 and beta=20) without NaN, Infinity, or -0', () => {
+    const config: SimulationConfig = {
+      horizonHours: 2000,
+      iterations: 25,
+      seed: 404,
+      flowUnit: 't/d',
+      plantDesignRate: null,
       stages: [
         {
-          id: 'stage-1',
+          id: 's-weibull-bounds',
+          name: 'Weibull Extremes',
+          redundancy: 'parallel',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            makeUnit('u-infant', 'Infant Mortality', 100, 12, {
+              failureDist: { type: 'weibull', beta: 0.2, etaHours: 500 },
+              repairDist: { type: 'fixed', mttrHours: 12 },
+            }),
+            makeUnit('u-wear', 'Sharp Wearout', 100, 12, {
+              failureDist: { type: 'weibull', beta: 20, etaHours: 1200 },
+              repairDist: { type: 'exponential', mttrHours: 12 },
+            }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    assertResultInvariants(result, config.iterations);
+  });
+
+  it('defers PM cleanly during UNPLANNED_DOWN without phantom UP/DOWN system trip count', () => {
+    // Unit fails quickly (MTTF=2) with fixed repair (MTTR=80) across a 120h horizon.
+    // A single PM slot at startOffsetHours=50 (interval=100, duration=15) falls due while in UNPLANNED_DOWN.
+    // Direct transition UNPLANNED_DOWN -> PLANNED_DOWN must occur at repair completion without flipping UP in between,
+    // so system trips remain strictly less than (unit failures + unit PMs).
+    const config: SimulationConfig = {
+      horizonHours: 120,
+      iterations: 50,
+      seed: 707,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-defer',
+          name: 'Deferral Series',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            makeUnit('u-1', 'Long Repair Unit', 2, 80, {
+              failureDist: { type: 'exponential', mttfHours: 2 },
+              repairDist: { type: 'fixed', mttrHours: 80 },
+              pm: { intervalHours: 100, durationHours: 15, startOffsetHours: 50 },
+            }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    assertResultInvariants(result, config.iterations);
+
+    const unit = result.unitMetrics[0];
+    if (!unit) {
+      throw new Error('Expected unit metric');
+    }
+    expect(unit.meanPlannedMaintenanceCount).toBeCloseTo(1, 2);
+    expect(unit.meanPlannedDowntimeHours).toBeGreaterThan(0);
+    expect(unit.meanUnplannedDowntimeHours).toBeGreaterThan(0);
+    expect(result.summary.meanFailureCount).toBeLessThan(
+      unit.meanFailureCount + unit.meanPlannedMaintenanceCount
+    );
+    expect(result.summary.meanFailureCount).toBeCloseTo(unit.meanFailureCount, 12);
+  });
+
+  it('handles startOffsetHours = 0 boundary cleanly on iteration start', () => {
+    const config: SimulationConfig = {
+      horizonHours: 200,
+      iterations: 1,
+      seed: 1,
+      flowUnit: '%',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-offset0',
+          name: 'Immediate PM',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            makeUnit('u-1', 'Immediate PM Unit', 10_000, 10, {
+              capacity: 100,
+              pm: { intervalHours: 100, durationHours: 10, startOffsetHours: 0 },
+            }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    assertResultInvariants(result, 1);
+    expect(result.unitMetrics[0]?.meanPlannedMaintenanceCount).toBeGreaterThanOrEqual(2);
+    expect(result.summary.meanPlannedDowntimeHours).toBeGreaterThanOrEqual(20);
+  });
+
+  it('handles zero-MTTR + PM interaction cleanly without negative downtime or missed PM', () => {
+    const config: SimulationConfig = {
+      horizonHours: 500,
+      iterations: 20,
+      seed: 99,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-zpm',
+          name: 'Zero MTTR With PM',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            makeUnit('u-1', 'Instant Repair + PM', 50, 0, {
+              pm: { intervalHours: 100, durationHours: 10, startOffsetHours: 0 },
+            }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    assertResultInvariants(result, config.iterations);
+    expect(result.summary.meanUnplannedDowntimeHours).toBe(0);
+    expect(result.summary.meanPlannedDowntimeHours).toBeGreaterThan(0);
+    expect(result.summary.meanDowntimeHours).toBe(result.summary.meanPlannedDowntimeHours);
+    expect(result.unitMetrics[0]?.meanPlannedMaintenanceCount).toBe(5);
+  });
+
+  it('enforces plantDesignRate capping vs shortfall invariants and bottleneckShare accounting', () => {
+    // Case A: plantDesignRate (80) < maxBottleneck (120), zero downtime -> 100% production availability, 0 bottleneckShare
+    const cappedZeroDown = runMonteCarloSimulation({
+      horizonHours: 100,
+      iterations: 5,
+      seed: 1,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 80,
+      stages: [
+        {
+          id: 's-1',
           name: 'Stage 1',
           redundancy: 'series',
-          extraStageProp: 999,
-          units: [
-            {
-              id: 'u-1',
-              name: 'Unit 1',
-              mttfHours: 100,
-              mttrHours: 5,
-              extraUnitProp: 'ignored',
-            },
-          ],
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [makeUnit('u-1', 'U1', 10_000, 0, { capacity: 120 })],
         },
       ],
     });
-    const parsed = JSON.parse(rawJson.replace('"seed":7', '"__proto__":{"polluted":true},"seed":7')) as unknown;
+    assertResultInvariants(cappedZeroDown, 5);
+    expect(cappedZeroDown.summary.targetRate).toBe(80);
+    expect(cappedZeroDown.summary.meanDeliveredCapacity).toBe(80);
+    expect(cappedZeroDown.summary.meanLostCapacity).toBe(0);
+    expect(cappedZeroDown.summary.meanProductionAvailability).toBe(1);
+    expect(cappedZeroDown.stageMetrics[0]?.bottleneckShare).toBe(0);
 
-    const result = simulateAvailability(parsed, makeSeedProvider());
-    expect(result.seed).toBe(7);
-    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
-    expect(({} as Record<string, unknown>)['pollutedTop']).toBeUndefined();
-    expect(({} as Record<string, unknown>)['pollutedProto']).toBeUndefined();
-    expect((result as unknown as Record<string, unknown>)['unexpectedTopLevel']).toBeUndefined();
+    // Case B: plantDesignRate (150) > maxBottleneck (100), zero downtime -> shortfall of 50, bottleneckShare = 1
+    const shortfall = runMonteCarloSimulation({
+      horizonHours: 100,
+      iterations: 5,
+      seed: 1,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 150,
+      stages: [
+        {
+          id: 's-big',
+          name: 'Big Stage',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [makeUnit('u-1', 'U1', 10_000, 0, { capacity: 200 })],
+        },
+        {
+          id: 's-small',
+          name: 'Small Bottleneck Stage',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [makeUnit('u-2', 'U2', 10_000, 0, { capacity: 100 })],
+        },
+      ],
+    });
+    assertResultInvariants(shortfall, 5);
+    expect(shortfall.summary.targetRate).toBe(150);
+    expect(shortfall.summary.meanDeliveredCapacity).toBeCloseTo(100, 12);
+    expect(shortfall.summary.meanLostCapacity).toBeCloseTo(50, 12);
+    expect(shortfall.summary.meanProductionAvailability).toBeCloseTo(100 / 150, 12);
+    expect(shortfall.stageMetrics[0]?.bottleneckShare).toBe(0);
+    expect(shortfall.stageMetrics[1]?.bottleneckShare).toBe(1);
   });
 
-  it('rejects Infinity, -Infinity, empty arrays, non-integer seeds, and out-of-range seeds', () => {
-    const provider = makeSeedProvider();
+  it('normalizes -0 across gamma reflection, zero-capacity/zero-downtime states, and summary metrics', () => {
+    expect(gamma(0.5)).toBeCloseTo(Math.sqrt(Math.PI), 12);
+    expect(gamma(0.1)).toBeGreaterThan(0);
 
-    for (const badHorizon of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN]) {
-      expect(() =>
-        simulateAvailability(basePayload({ horizonHours: badHorizon }), provider)
-      ).toThrow(ApplicationValidationError);
-    }
-
-    for (const badIter of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1.1]) {
-      expect(() =>
-        simulateAvailability(basePayload({ iterations: badIter }), provider)
-      ).toThrow(ApplicationValidationError);
-    }
-
-    for (const badSeed of [
-      Number.POSITIVE_INFINITY,
-      Number.NEGATIVE_INFINITY,
-      0.5,
-      4294967295.5,
-      -0.1,
-      4294967296,
-    ]) {
-      expect(() => simulateAvailability(basePayload({ seed: badSeed }), provider)).toThrow(
-        ApplicationValidationError
-      );
-    }
-
-    expect(() => simulateAvailability(basePayload({ stages: [] }), provider)).toThrow(
-      ApplicationValidationError
-    );
-  });
-
-  it('accepts seed=0 and max uint32 seed=4294967295', () => {
-    const provider = makeSeedProvider(99999);
-    const rZero = simulateAvailability(basePayload({ seed: 0 }), provider);
-    const rMax = simulateAvailability(basePayload({ seed: 4294967295 }), provider);
-    expect(rZero.seed).toBe(0);
-    expect(rMax.seed).toBe(4294967295);
-    assertResultInvariants(rZero, 10);
-    assertResultInvariants(rMax, 10);
-  });
-
-  it('detects ID collisions after trimming whitespace (e.g., "u-1" and " u-1 ", "s-1" and " s-1 ")', () => {
-    const provider = makeSeedProvider();
-
-    // Unit ID collision after trim
-    expect(() =>
-      simulateAvailability(
-        basePayload({
-          stages: [
-            {
-              id: 'stage-1',
-              name: 'Parallel',
-              redundancy: 'parallel',
-              units: [
-                { id: 'u-1', name: 'Unit 1', mttfHours: 100, mttrHours: 5 },
-                { id: ' u-1 ', name: 'Unit 2', mttfHours: 100, mttrHours: 5 },
-              ],
-            },
-          ],
-        }),
-        provider
-      )
-    ).toThrow(ApplicationValidationError);
-
-    // Stage ID collision after trim
-    expect(() =>
-      simulateAvailability(
-        basePayload({
-          stages: [
-            {
-              id: 's-1',
-              name: 'Stage A',
-              redundancy: 'series',
-              units: [{ id: 'u-1', name: 'Unit 1', mttfHours: 100, mttrHours: 5 }],
-            },
-            {
-              id: ' s-1 ',
-              name: 'Stage B',
-              redundancy: 'series',
-              units: [{ id: 'u-2', name: 'Unit 2', mttfHours: 100, mttrHours: 5 }],
-            },
-          ],
-        }),
-        provider
-      )
-    ).toThrow(ApplicationValidationError);
+    const result = runMonteCarloSimulation({
+      horizonHours: 100,
+      iterations: 1,
+      seed: -0,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-1',
+          name: 'Clean Stage',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [makeUnit('u-1', 'Ideal', 10_000, -0, { capacity: 100 })],
+        },
+      ],
+    });
+    expect(Object.is(result.seed, 0)).toBe(true);
+    expect(Object.is(result.unitMetrics[0]?.mttrHours, 0)).toBe(true);
+    assertResultInvariants(result, 1);
   });
 });

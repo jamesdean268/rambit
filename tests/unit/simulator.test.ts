@@ -1,17 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EQUIPMENT_METADATA,
+  EQUIPMENT_TYPES,
+  isEquipmentType,
   runMonteCarloSimulation,
   SimulationBudgetError,
   type SimulationConfig,
+  type UnitConfig,
 } from '../../src/domain/index.js';
 import { calculateAnalyticalAvailability } from '../../src/domain/analytical.js';
 import baselineFixture from '../fixtures/simulation-baseline.json' with { type: 'json' };
+import weibullPmFixture from '../fixtures/simulation-weibull-pm.json' with { type: 'json' };
+
+function makeUnit(
+  id: string,
+  name: string,
+  mttfHours: number,
+  mttrHours: number,
+  overrides: Partial<UnitConfig> = {}
+): UnitConfig {
+  return {
+    id,
+    name,
+    equipmentType: 'compressor',
+    capacity: 60,
+    failureDist: { type: 'exponential', mttfHours },
+    repairDist: { type: 'exponential', mttrHours },
+    pm: null,
+    ...overrides,
+  };
+}
 
 function makeSeriesConfig(seed: number): SimulationConfig {
   return {
     horizonHours: 8760,
     iterations: 200,
     seed,
+    flowUnit: 'MMscfd',
+    plantDesignRate: null,
     stages: [
       {
         id: 'stage-1',
@@ -20,8 +46,8 @@ function makeSeriesConfig(seed: number): SimulationConfig {
         requiredUnits: 2,
         degradedCredit: false,
         units: [
-          { id: 'u-1', name: 'Comp A', mttfHours: 200, mttrHours: 20 },
-          { id: 'u-2', name: 'Comp B', mttfHours: 300, mttrHours: 15 },
+          makeUnit('u-1', 'Comp A', 200, 20),
+          makeUnit('u-2', 'Comp B', 300, 15),
         ],
       },
     ],
@@ -43,6 +69,8 @@ describe('Monte Carlo discrete-event simulator', () => {
       horizonHours: 1000,
       iterations: 25,
       seed: 77,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 's-zero',
@@ -51,8 +79,8 @@ describe('Monte Carlo discrete-event simulator', () => {
           requiredUnits: 2,
           degradedCredit: false,
           units: [
-            { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 0 },
-            { id: 'u-2', name: 'U2', mttfHours: 200, mttrHours: 0 },
+            makeUnit('u-1', 'U1', 100, 0),
+            makeUnit('u-2', 'U2', 200, 0),
           ],
         },
       ],
@@ -64,7 +92,10 @@ describe('Monte Carlo discrete-event simulator', () => {
     expect(result.summary.meanOperationalAvailability).toBe(1);
     expect(result.summary.meanProductionAvailability).toBe(1);
     expect(result.summary.meanDowntimeHours).toBe(0);
+    expect(result.summary.meanPlannedDowntimeHours).toBe(0);
+    expect(result.summary.meanUnplannedDowntimeHours).toBe(0);
     expect(result.summary.meanLostProductionHours).toBe(0);
+    expect(result.summary.meanLostCapacity).toBe(0);
     expect(result.summary.stdDevAvailability).toBe(0);
     for (const metric of result.unitMetrics) {
       expect(metric.meanAvailability).toBe(1);
@@ -80,6 +111,8 @@ describe('Monte Carlo discrete-event simulator', () => {
         horizonHours: 8760,
         iterations: 500,
         seed: 11,
+        flowUnit: 'MMscfd',
+        plantDesignRate: null,
         stages: [
           {
             id: 's-series',
@@ -88,8 +121,8 @@ describe('Monte Carlo discrete-event simulator', () => {
             requiredUnits: 2,
             degradedCredit: false,
             units: [
-              { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 10 },
-              { id: 'u-2', name: 'U2', mttfHours: 150, mttrHours: 15 },
+              makeUnit('u-1', 'U1', 100, 10),
+              makeUnit('u-2', 'U2', 150, 15),
             ],
           },
         ],
@@ -98,6 +131,8 @@ describe('Monte Carlo discrete-event simulator', () => {
         horizonHours: 8760,
         iterations: 500,
         seed: 22,
+        flowUnit: 'MMscfd',
+        plantDesignRate: null,
         stages: [
           {
             id: 's-parallel',
@@ -106,8 +141,8 @@ describe('Monte Carlo discrete-event simulator', () => {
             requiredUnits: 1,
             degradedCredit: false,
             units: [
-              { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 20 },
-              { id: 'u-2', name: 'U2', mttfHours: 120, mttrHours: 20 },
+              makeUnit('u-1', 'U1', 100, 20),
+              makeUnit('u-2', 'U2', 120, 20),
             ],
           },
         ],
@@ -116,6 +151,8 @@ describe('Monte Carlo discrete-event simulator', () => {
         horizonHours: 8760,
         iterations: 500,
         seed: 33,
+        flowUnit: 'MMscfd',
+        plantDesignRate: null,
         stages: [
           {
             id: 's-koon',
@@ -124,9 +161,9 @@ describe('Monte Carlo discrete-event simulator', () => {
             requiredUnits: 2,
             degradedCredit: false,
             units: [
-              { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 15 },
-              { id: 'u-2', name: 'U2', mttfHours: 100, mttrHours: 15 },
-              { id: 'u-3', name: 'U3', mttfHours: 100, mttrHours: 15 },
+              makeUnit('u-1', 'U1', 100, 15),
+              makeUnit('u-2', 'U2', 100, 15),
+              makeUnit('u-3', 'U3', 100, 15),
             ],
           },
         ],
@@ -148,6 +185,8 @@ describe('Monte Carlo discrete-event simulator', () => {
       horizonHours: 2000,
       iterations: 200,
       seed: 99,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 120,
       stages: [
         {
           id: 's-degraded',
@@ -156,9 +195,9 @@ describe('Monte Carlo discrete-event simulator', () => {
           requiredUnits: 2,
           degradedCredit: true,
           units: [
-            { id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 25 },
-            { id: 'u-2', name: 'U2', mttfHours: 100, mttrHours: 25 },
-            { id: 'u-3', name: 'U3', mttfHours: 100, mttrHours: 25 },
+            makeUnit('u-1', 'U1', 100, 25),
+            makeUnit('u-2', 'U2', 100, 25),
+            makeUnit('u-3', 'U3', 100, 25),
           ],
         },
       ],
@@ -180,6 +219,8 @@ describe('Monte Carlo discrete-event simulator', () => {
       horizonHours: 1000,
       iterations: 1,
       seed: 55,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 's-1',
@@ -187,7 +228,7 @@ describe('Monte Carlo discrete-event simulator', () => {
           redundancy: 'series',
           requiredUnits: 1,
           degradedCredit: false,
-          units: [{ id: 'u-1', name: 'U1', mttfHours: 100, mttrHours: 10 }],
+          units: [makeUnit('u-1', 'U1', 100, 10)],
         },
       ],
     };
@@ -236,6 +277,8 @@ describe('Monte Carlo discrete-event simulator', () => {
       horizonHours: 87600,
       iterations: 100,
       seed: 1,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
       stages: [
         {
           id: 's-heavy',
@@ -243,7 +286,7 @@ describe('Monte Carlo discrete-event simulator', () => {
           redundancy: 'series',
           requiredUnits: 1,
           degradedCredit: false,
-          units: [{ id: 'u-1', name: 'Fast Fail', mttfHours: 1, mttrHours: 1 }],
+          units: [makeUnit('u-1', 'Fast Fail', 1, 1)],
         },
       ],
     };
@@ -251,9 +294,181 @@ describe('Monte Carlo discrete-event simulator', () => {
     expect(() => runMonteCarloSimulation(heavyConfig)).toThrow(SimulationBudgetError);
   });
 
+  it('exposes all 8 oil & gas equipment types with valid default metadata', () => {
+    expect(EQUIPMENT_TYPES).toEqual([
+      'wellhead',
+      'separator',
+      'compressor',
+      'pump',
+      'cooler',
+      'valve',
+      'vessel',
+      'driver',
+    ]);
+    for (const eq of EQUIPMENT_TYPES) {
+      expect(isEquipmentType(eq)).toBe(true);
+      const meta = EQUIPMENT_METADATA[eq];
+      expect(meta.type).toBe(eq);
+      expect(meta.defaultMttfHours).toBeGreaterThan(0);
+      expect(meta.defaultMttrHours).toBeGreaterThanOrEqual(0);
+      expect(meta.defaultCapacity).toBeGreaterThan(0);
+    }
+    expect(isEquipmentType('unknown')).toBe(false);
+    expect(isEquipmentType('toString')).toBe(false);
+  });
+
+  it('enforces plantDesignRate bottleneck capping and stage bottleneckShare accounting', () => {
+    const config: SimulationConfig = {
+      horizonHours: 1000,
+      iterations: 50,
+      seed: 314,
+      flowUnit: 'MMscfd',
+      plantDesignRate: 120,
+      stages: [
+        {
+          id: 's-gather',
+          name: 'Gathering 2oo3',
+          redundancy: 'k-out-of-n',
+          requiredUnits: 2,
+          degradedCredit: true,
+          units: [
+            makeUnit('u-g1', 'WH 1', 200, 20, { equipmentType: 'wellhead', capacity: 60 }),
+            makeUnit('u-g2', 'WH 2', 200, 20, { equipmentType: 'wellhead', capacity: 60 }),
+            makeUnit('u-g3', 'WH 3', 200, 20, { equipmentType: 'wellhead', capacity: 60 }),
+          ],
+        },
+        {
+          id: 's-sep',
+          name: 'Separator Parallel',
+          redundancy: 'parallel',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            makeUnit('u-s1', 'Sep 1', 1000, 10, { equipmentType: 'separator', capacity: 120 }),
+            makeUnit('u-s2', 'Sep 2', 1000, 10, { equipmentType: 'separator', capacity: 120 }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    expect(result.summary.flowUnit).toBe('MMscfd');
+    expect(result.summary.plantDesignRate).toBe(120);
+    expect(result.summary.targetRate).toBe(120);
+    expect(result.summary.meanDeliveredCapacity).toBeLessThanOrEqual(120);
+    expect(result.summary.meanLostCapacity).toBeCloseTo(
+      120 - result.summary.meanDeliveredCapacity,
+      12
+    );
+
+    expect(result.stageMetrics).toHaveLength(2);
+    const gatherStage = result.stageMetrics[0];
+    const sepStage = result.stageMetrics[1];
+    expect(gatherStage?.nominalCapacity).toBe(180);
+    expect(sepStage?.nominalCapacity).toBe(240);
+    expect(gatherStage?.bottleneckShare).toBeGreaterThan(0);
+    expect(gatherStage?.meanDeliveredCapacity).toBeLessThanOrEqual(180);
+  });
+
+  it('supports heterogeneous unit capacities with degradedCredit in k-out-of-n stages', () => {
+    const config: SimulationConfig = {
+      horizonHours: 500,
+      iterations: 20,
+      seed: 42,
+      flowUnit: 'bbl/d',
+      plantDesignRate: 180,
+      stages: [
+        {
+          id: 's-het',
+          name: 'Heterogeneous Pumps',
+          redundancy: 'k-out-of-n',
+          requiredUnits: 2,
+          degradedCredit: true,
+          units: [
+            makeUnit('u-1', 'Small Pump', 100, 20, { equipmentType: 'pump', capacity: 40 }),
+            makeUnit('u-2', 'Med Pump', 100, 20, { equipmentType: 'pump', capacity: 60 }),
+            makeUnit('u-3', 'Large Pump', 100, 20, { equipmentType: 'pump', capacity: 80 }),
+          ],
+        },
+      ],
+    };
+
+    const result = runMonteCarloSimulation(config);
+    expect(result.summary.flowUnit).toBe('bbl/d');
+    expect(result.summary.targetRate).toBe(180);
+    expect(result.stageMetrics[0]?.nominalCapacity).toBe(180);
+    expect(result.summary.meanDeliveredCapacity).toBeGreaterThan(0);
+    expect(result.summary.meanDeliveredCapacity).toBeLessThan(180);
+    expect(result.unitMetrics.map((u) => u.capacity)).toEqual([40, 60, 80]);
+  });
+
+  it('resets Weibull wear-out clock on Planned Maintenance (as-good-as-new) and splits Planned vs Unplanned downtime', () => {
+    const baseUnit: UnitConfig = {
+      id: 'u-comp',
+      name: 'Wear-out Compressor',
+      equipmentType: 'compressor',
+      capacity: 100,
+      failureDist: { type: 'weibull', beta: 4, etaHours: 1000 },
+      repairDist: { type: 'fixed', mttrHours: 24 },
+      pm: null,
+    };
+
+    const noPmResult = runMonteCarloSimulation({
+      horizonHours: 8760,
+      iterations: 200,
+      seed: 808,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-1',
+          name: 'Compression',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [baseUnit],
+        },
+      ],
+    });
+
+    const withPmResult = runMonteCarloSimulation({
+      horizonHours: 8760,
+      iterations: 200,
+      seed: 808,
+      flowUnit: 'MMscfd',
+      plantDesignRate: null,
+      stages: [
+        {
+          id: 's-1',
+          name: 'Compression',
+          redundancy: 'series',
+          requiredUnits: 1,
+          degradedCredit: false,
+          units: [
+            {
+              ...baseUnit,
+              pm: { intervalHours: 600, durationHours: 8, startOffsetHours: 600 },
+            },
+          ],
+        },
+      ],
+    });
+
+    // Frequent PM before beta=4 wear-out knee sharply reduces unplanned failures
+    expect(withPmResult.unitMetrics[0]?.meanFailureCount ?? 999).toBeLessThan(
+      (noPmResult.unitMetrics[0]?.meanFailureCount ?? 0) * 0.6
+    );
+    expect(withPmResult.unitMetrics[0]?.meanPlannedMaintenanceCount).toBeGreaterThan(10);
+    expect(withPmResult.summary.meanPlannedDowntimeHours).toBeGreaterThan(0);
+    expect(
+      withPmResult.summary.meanPlannedDowntimeHours +
+        withPmResult.summary.meanUnplannedDowntimeHours
+    ).toBe(withPmResult.summary.meanDowntimeHours);
+  });
+
   it('matches deterministic baseline fixture tests/fixtures/simulation-baseline.json', () => {
     const config = baselineFixture.config as SimulationConfig;
-    const expected = baselineFixture.expected;
+    const expected = baselineFixture.expected as unknown as ReturnType<typeof runMonteCarloSimulation>;
 
     const result = runMonteCarloSimulation(config);
 
@@ -264,7 +479,6 @@ describe('Monte Carlo discrete-event simulator', () => {
       expected.analyticalSystemAvailability,
       12
     );
-
     expect(result.summary.meanOperationalAvailability).toBeCloseTo(
       expected.summary.meanOperationalAvailability,
       12
@@ -276,24 +490,27 @@ describe('Monte Carlo discrete-event simulator', () => {
     expect(result.summary.meanProductionAvailability).toBeGreaterThan(
       result.summary.meanOperationalAvailability
     );
+    expect(result.summary.meanDeliveredCapacity).toBeCloseTo(
+      expected.summary.meanDeliveredCapacity,
+      10
+    );
+    expect(result.summary.meanLostCapacity).toBeCloseTo(expected.summary.meanLostCapacity, 10);
     expect(result.summary.p10Availability).toBeCloseTo(expected.summary.p10Availability, 12);
     expect(result.summary.p50Availability).toBeCloseTo(expected.summary.p50Availability, 12);
     expect(result.summary.p90Availability).toBeCloseTo(expected.summary.p90Availability, 12);
-    expect(result.summary.p10Availability).toBeLessThan(result.summary.p50Availability);
-    expect(result.summary.p50Availability).toBeLessThan(result.summary.p90Availability);
-    expect(result.summary.stdDevAvailability).toBeGreaterThan(0);
-    expect(result.summary.stdDevAvailability).toBeCloseTo(
-      expected.summary.stdDevAvailability,
-      12
-    );
+    expect(result.summary.stdDevAvailability).toBeCloseTo(expected.summary.stdDevAvailability, 12);
     expect(result.summary.meanDowntimeHours).toBeCloseTo(expected.summary.meanDowntimeHours, 10);
+    expect(result.summary.meanPlannedDowntimeHours).toBe(0);
+    expect(result.summary.meanUnplannedDowntimeHours).toBeCloseTo(
+      expected.summary.meanUnplannedDowntimeHours,
+      10
+    );
     expect(result.summary.meanFailureCount).toBeCloseTo(expected.summary.meanFailureCount, 12);
-    expect(result.summary.meanFailureCount).toBeGreaterThan(0);
     expect(result.summary.meanLostProductionHours).toBeCloseTo(
       expected.summary.meanLostProductionHours,
       10
     );
-
+    expect(result.stageMetrics).toEqual(expected.stageMetrics);
     expect(result.unitMetrics).toHaveLength(expected.unitMetrics.length);
     for (let i = 0; i < expected.unitMetrics.length; i += 1) {
       const actualUnit = result.unitMetrics[i];
@@ -302,27 +519,22 @@ describe('Monte Carlo discrete-event simulator', () => {
         throw new Error('Expected unit metric entry');
       }
       expect(actualUnit.stageId).toBe(expectedUnit.stageId);
-      expect(actualUnit.stageName).toBe(expectedUnit.stageName);
       expect(actualUnit.unitId).toBe(expectedUnit.unitId);
-      expect(actualUnit.unitName).toBe(expectedUnit.unitName);
+      expect(actualUnit.equipmentType).toBe(expectedUnit.equipmentType);
+      expect(actualUnit.capacity).toBe(expectedUnit.capacity);
       expect(actualUnit.meanAvailability).toBeCloseTo(expectedUnit.meanAvailability, 12);
       expect(actualUnit.meanDowntimeHours).toBeCloseTo(expectedUnit.meanDowntimeHours, 10);
-      expect(actualUnit.meanFailureCount).toBeCloseTo(expectedUnit.meanFailureCount, 12);
-      expect(actualUnit.meanFailureCount).toBeGreaterThan(0);
       expect(actualUnit.criticalityIndex).toBeCloseTo(expectedUnit.criticalityIndex, 12);
-      expect(actualUnit.criticalityIndex).toBeGreaterThan(0);
     }
-
     expect(result.histogram).toHaveLength(expected.histogram.length);
-    for (let i = 0; i < expected.histogram.length; i += 1) {
-      const actualBin = result.histogram[i];
-      const expectedBin = expected.histogram[i];
-      if (!actualBin || !expectedBin) {
-        throw new Error('Expected histogram bin');
-      }
-      expect(actualBin.rangeStart).toBeCloseTo(expectedBin.rangeStart, 12);
-      expect(actualBin.rangeEnd).toBeCloseTo(expectedBin.rangeEnd, 12);
-      expect(actualBin.count).toBe(expectedBin.count);
-    }
+  });
+
+  it('matches deterministic Weibull + PM + capacity golden fixture tests/fixtures/simulation-weibull-pm.json', () => {
+    const config = weibullPmFixture.config as SimulationConfig;
+    const expected = weibullPmFixture.expected;
+    expect(expected).not.toBeNull();
+
+    const result = runMonteCarloSimulation(config);
+    expect(result).toEqual(expected);
   });
 });

@@ -1,16 +1,20 @@
+import { getImpliedMttfHours } from './prng.js';
 import { DomainValidationError, type StageConfig, type UnitConfig } from './types.js';
 
 export function calculateUnitAnalyticalAvailability(unit: UnitConfig): number {
-  if (!Number.isFinite(unit.mttfHours) || unit.mttfHours <= 0) {
-    throw new DomainValidationError(`Unit "${unit.id}" must have finite mttfHours > 0.`);
+  const mttf = getImpliedMttfHours(unit.failureDist);
+  const mttr = unit.repairDist.mttrHours;
+
+  if (!Number.isFinite(mttf) || mttf <= 0) {
+    throw new DomainValidationError(`Unit "${unit.id}" must have finite implied MTTF > 0.`);
   }
-  if (!Number.isFinite(unit.mttrHours) || unit.mttrHours < 0) {
+  if (!Number.isFinite(mttr) || mttr < 0) {
     throw new DomainValidationError(`Unit "${unit.id}" must have finite mttrHours >= 0.`);
   }
-  if (unit.mttrHours === 0) {
+  if (mttr === 0) {
     return 1;
   }
-  return unit.mttfHours / (unit.mttfHours + unit.mttrHours);
+  return mttf / (mttf + mttr);
 }
 
 export function calculateStageAnalyticalAvailability(stage: StageConfig): number {

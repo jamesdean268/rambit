@@ -1,0 +1,367 @@
+{
+  "config": {
+    "horizonHours": 8760,
+    "iterations": 200,
+    "seed": 20261207,
+    "flowUnit": "MMscfd",
+    "plantDesignRate": 120,
+    "stages": [
+      {
+        "id": "stage-sep",
+        "name": "Inlet Separation",
+        "redundancy": "parallel",
+        "requiredUnits": 1,
+        "degradedCredit": false,
+        "units": [
+          {
+            "id": "u-sep-1",
+            "name": "Separator A",
+            "equipmentType": "separator",
+            "capacity": 120,
+            "failureDist": {
+              "type": "exponential",
+              "mttfHours": 3000
+            },
+            "repairDist": {
+              "type": "fixed",
+              "mttrHours": 16
+            },
+            "pm": {
+              "intervalHours": 4380,
+              "durationHours": 24,
+              "startOffsetHours": 1000
+            }
+          },
+          {
+            "id": "u-sep-2",
+            "name": "Separator B",
+            "equipmentType": "separator",
+            "capacity": 120,
+            "failureDist": {
+              "type": "exponential",
+              "mttfHours": 3000
+            },
+            "repairDist": {
+              "type": "fixed",
+              "mttrHours": 16
+            },
+            "pm": {
+              "intervalHours": 4380,
+              "durationHours": 24,
+              "startOffsetHours": 3000
+            }
+          }
+        ]
+      },
+      {
+        "id": "stage-comp",
+        "name": "Gas Compression",
+        "redundancy": "k-out-of-n",
+        "requiredUnits": 2,
+        "degradedCredit": true,
+        "units": [
+          {
+            "id": "u-comp-1",
+            "name": "Compressor A",
+            "equipmentType": "compressor",
+            "capacity": 60,
+            "failureDist": {
+              "type": "weibull",
+              "beta": 2.5,
+              "etaHours": 2200
+            },
+            "repairDist": {
+              "type": "exponential",
+              "mttrHours": 24
+            },
+            "pm": {
+              "intervalHours": 2190,
+              "durationHours": 16,
+              "startOffsetHours": 730
+            }
+          },
+          {
+            "id": "u-comp-2",
+            "name": "Compressor B",
+            "equipmentType": "compressor",
+            "capacity": 60,
+            "failureDist": {
+              "type": "weibull",
+              "beta": 2.5,
+              "etaHours": 2200
+            },
+            "repairDist": {
+              "type": "exponential",
+              "mttrHours": 24
+            },
+            "pm": {
+              "intervalHours": 2190,
+              "durationHours": 16,
+              "startOffsetHours": 1460
+            }
+          },
+          {
+            "id": "u-comp-3",
+            "name": "Compressor C",
+            "equipmentType": "compressor",
+            "capacity": 60,
+            "failureDist": {
+              "type": "weibull",
+              "beta": 2.5,
+              "etaHours": 2200
+            },
+            "repairDist": {
+              "type": "exponential",
+              "mttrHours": 24
+            },
+            "pm": {
+              "intervalHours": 2190,
+              "durationHours": 16,
+              "startOffsetHours": 2190
+            }
+          }
+        ]
+      },
+      {
+        "id": "stage-pump",
+        "name": "Export Pumping",
+        "redundancy": "series",
+        "requiredUnits": 1,
+        "degradedCredit": false,
+        "units": [
+          {
+            "id": "u-pump-1",
+            "name": "Export Pump",
+            "equipmentType": "pump",
+            "capacity": 120,
+            "failureDist": {
+              "type": "weibull",
+              "beta": 1.8,
+              "etaHours": 4000
+            },
+            "repairDist": {
+              "type": "fixed",
+              "mttrHours": 12
+            },
+            "pm": null
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "seed": 20261207,
+    "horizonHours": 8760,
+    "iterations": 200,
+    "analyticalSystemAvailability": 0.996172308606637,
+    "summary": {
+      "flowUnit": "MMscfd",
+      "plantDesignRate": 120,
+      "targetRate": 120,
+      "meanOperationalAvailability": 0.996642538962677,
+      "meanProductionAvailability": 0.9968563292883215,
+      "meanDeliveredCapacity": 119.62275951459847,
+      "meanLostCapacity": 0.3772404854015292,
+      "p10Availability": 0.9944556347658623,
+      "p50Availability": 0.9972602739726028,
+      "p90Availability": 0.9986301369863013,
+      "stdDevAvailability": 0.0015803223518943892,
+      "meanDowntimeHours": 29.411358686948237,
+      "meanPlannedDowntimeHours": 3.639919364351247,
+      "meanUnplannedDowntimeHours": 25.77143932259699,
+      "meanFailureCount": 2.565,
+      "meanLostProductionHours": 27.53855543430398
+    },
+    "stageMetrics": [
+      {
+        "stageId": "stage-sep",
+        "stageName": "Inlet Separation",
+        "redundancy": "parallel",
+        "requiredUnits": 1,
+        "totalUnits": 2,
+        "nominalCapacity": 240,
+        "meanOperationalAvailability": 0.9998924413449812,
+        "meanDeliveredCapacity": 237.40861355256865,
+        "bottleneckShare": 0.00010755865501674043
+      },
+      {
+        "stageId": "stage-comp",
+        "stageName": "Gas Compression",
+        "redundancy": "k-out-of-n",
+        "requiredUnits": 2,
+        "totalUnits": 3,
+        "nominalCapacity": 180,
+        "meanOperationalAvailability": 0.9995655019365635,
+        "meanDeliveredCapacity": 177.55621715655056,
+        "bottleneckShare": 0.0004306573299065134
+      },
+      {
+        "stageId": "stage-pump",
+        "stageName": "Export Pumping",
+        "redundancy": "series",
+        "requiredUnits": 1,
+        "totalUnits": 1,
+        "nominalCapacity": 120,
+        "meanOperationalAvailability": 0.9971807549475982,
+        "meanDeliveredCapacity": 119.6616905937123,
+        "bottleneckShare": 0.002819245052399604
+      }
+    ],
+    "unitMetrics": [
+      {
+        "stageId": "stage-sep",
+        "stageName": "Inlet Separation",
+        "unitId": "u-sep-1",
+        "unitName": "Separator A",
+        "equipmentType": "separator",
+        "capacity": 120,
+        "impliedMttfHours": 3000,
+        "mttrHours": 16,
+        "meanAvailability": 0.9893092225271085,
+        "meanDowntimeHours": 93.65121066252917,
+        "meanPlannedDowntimeHours": 48,
+        "meanUnplannedDowntimeHours": 45.65121066252916,
+        "meanFailureCount": 2.86,
+        "meanPlannedMaintenanceCount": 2,
+        "criticalityIndex": 0.044877608792626984
+      },
+      {
+        "stageId": "stage-sep",
+        "stageName": "Inlet Separation",
+        "unitId": "u-sep-2",
+        "unitName": "Separator B",
+        "equipmentType": "separator",
+        "capacity": 120,
+        "impliedMttfHours": 3000,
+        "mttrHours": 16,
+        "meanAvailability": 0.9890958904109589,
+        "meanDowntimeHours": 95.52000000000001,
+        "meanPlannedDowntimeHours": 48,
+        "meanUnplannedDowntimeHours": 47.52,
+        "meanFailureCount": 2.97,
+        "meanPlannedMaintenanceCount": 2,
+        "criticalityIndex": 0.03707177043892973
+      },
+      {
+        "stageId": "stage-comp",
+        "stageName": "Gas Compression",
+        "unitId": "u-comp-1",
+        "unitName": "Compressor A",
+        "equipmentType": "compressor",
+        "capacity": 60,
+        "impliedMttfHours": 1951.9803985067665,
+        "mttrHours": 24,
+        "meanAvailability": 0.9862612318189392,
+        "meanDowntimeHours": 120.3516092660928,
+        "meanPlannedDowntimeHours": 64,
+        "meanUnplannedDowntimeHours": 56.3516092660928,
+        "meanFailureCount": 2.525,
+        "meanPlannedMaintenanceCount": 4,
+        "criticalityIndex": 0.07120467181595458
+      },
+      {
+        "stageId": "stage-comp",
+        "stageName": "Gas Compression",
+        "unitId": "u-comp-2",
+        "unitName": "Compressor B",
+        "equipmentType": "compressor",
+        "capacity": 60,
+        "impliedMttfHours": 1951.9803985067665,
+        "mttrHours": 24,
+        "meanAvailability": 0.9861675502470335,
+        "meanDowntimeHours": 121.17225983598695,
+        "meanPlannedDowntimeHours": 64.00000000000001,
+        "meanUnplannedDowntimeHours": 57.17225983598694,
+        "meanFailureCount": 2.49,
+        "meanPlannedMaintenanceCount": 4,
+        "criticalityIndex": 0.10599642246737721
+      },
+      {
+        "stageId": "stage-comp",
+        "stageName": "Gas Compression",
+        "unitId": "u-comp-3",
+        "unitName": "Compressor C",
+        "equipmentType": "compressor",
+        "capacity": 60,
+        "impliedMttfHours": 1951.9803985067665,
+        "mttrHours": 24,
+        "meanAvailability": 0.9868415038765407,
+        "meanDowntimeHours": 115.26842604150329,
+        "meanPlannedDowntimeHours": 48,
+        "meanUnplannedDowntimeHours": 67.26842604150329,
+        "meanFailureCount": 2.67,
+        "meanPlannedMaintenanceCount": 3,
+        "criticalityIndex": 0.10761408810715122
+      },
+      {
+        "stageId": "stage-pump",
+        "stageName": "Export Pumping",
+        "unitId": "u-pump-1",
+        "unitName": "Export Pump",
+        "equipmentType": "pump",
+        "capacity": 120,
+        "impliedMttfHours": 3557.1469298088527,
+        "mttrHours": 12,
+        "meanAvailability": 0.9971807549476004,
+        "meanDowntimeHours": 24.696586659020532,
+        "meanPlannedDowntimeHours": 0,
+        "meanUnplannedDowntimeHours": 24.696586659020532,
+        "meanFailureCount": 2.06,
+        "meanPlannedMaintenanceCount": 0,
+        "criticalityIndex": 0.8396955381044684
+      }
+    ],
+    "histogram": [
+      {
+        "rangeStart": 0.9921239541683683,
+        "rangeEnd": 0.9929115587515315,
+        "count": 5
+      },
+      {
+        "rangeStart": 0.9929115587515315,
+        "rangeEnd": 0.9936991633346947,
+        "count": 5
+      },
+      {
+        "rangeStart": 0.9936991633346947,
+        "rangeEnd": 0.9944867679178578,
+        "count": 11
+      },
+      {
+        "rangeStart": 0.9944867679178578,
+        "rangeEnd": 0.995274372501021,
+        "count": 16
+      },
+      {
+        "rangeStart": 0.995274372501021,
+        "rangeEnd": 0.9960619770841841,
+        "count": 35
+      },
+      {
+        "rangeStart": 0.9960619770841841,
+        "rangeEnd": 0.9968495816673473,
+        "count": 12
+      },
+      {
+        "rangeStart": 0.9968495816673473,
+        "rangeEnd": 0.9976371862505105,
+        "count": 72
+      },
+      {
+        "rangeStart": 0.9976371862505105,
+        "rangeEnd": 0.9984247908336736,
+        "count": 9
+      },
+      {
+        "rangeStart": 0.9984247908336736,
+        "rangeEnd": 0.9992123954168368,
+        "count": 33
+      },
+      {
+        "rangeStart": 0.9992123954168368,
+        "rangeEnd": 1,
+        "count": 2
+      }
+    ]
+  }
+}
